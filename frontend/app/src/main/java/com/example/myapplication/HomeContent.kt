@@ -38,8 +38,8 @@ import androidx.compose.ui.unit.*
             }
             Spacer(Modifier.height(3.dp))
             Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
-                Text("첫 3km부터 시작해 볼까요?",fontSize=23.sp,fontWeight=FontWeight.ExtraBold,color=Ink,letterSpacing=(-.8).sp)
-                Label("3km 자유 주행을 세 번 마치면 맞춤 미션이 열려요.",13)
+                Text("첫 2km부터 시작해 볼까요?",fontSize=23.sp,fontWeight=FontWeight.ExtraBold,color=Ink,letterSpacing=(-.8).sp)
+                Label("2km 자유 주행을 세 번 마치면 맞춤 미션이 열려요.",13)
             }
             Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
                 Box(Modifier.fillMaxWidth().height(5.dp).background(Ink.copy(alpha=.13f),CircleShape)){
@@ -54,7 +54,7 @@ import androidx.compose.ui.unit.*
             }
             Button(start, Modifier.fillMaxWidth().heightIn(min=50.dp),shape=RoundedCornerShape(15.dp),colors=ButtonDefaults.buttonColors(containerColor=Ink)){
                 Box(Modifier.size(21.dp).background(Lime,CircleShape),contentAlignment=Alignment.Center){Label("▷",13,true)}
-                Spacer(Modifier.width(8.dp));Label("3km 자유 주행 시작",15,true,Color.White)
+                Spacer(Modifier.width(8.dp));Label("2km 자유 주행 시작",15,true,Color.White)
             }
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){Label("걷거나 쉬어도 괜찮아요. 나의 페이스 그대로 기록해요.",11)}
         }

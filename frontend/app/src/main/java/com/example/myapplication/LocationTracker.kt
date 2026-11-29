@@ -76,11 +76,11 @@ internal class LocationTracker(context: Context) {
         }
     }
 
-    fun reset() {
+    fun reset(distanceMeters: Double = 0.0, points: List<TrackPoint> = emptyList()) {
         isPaused = false
         lastAcceptedLocation = null
-        _distanceMeters.value = 0.0
-        _points.value = emptyList()
+        _distanceMeters.value = distanceMeters
+        _points.value = points
         _currentPaceSecPerKm.value = null
     }
 

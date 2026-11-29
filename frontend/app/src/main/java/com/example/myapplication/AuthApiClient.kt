@@ -48,7 +48,7 @@ internal class AuthApiClient(
             } else {
                 val errorKey = parseErrorCode(response.rawBody)
                 val message = when (response.statusCode) {
-                    400 -> "이메일 형식이나 비밀번호(15~128자)를 확인해 주세요."
+                    400 -> "이메일 형식이나 비밀번호(5자 이상)를 확인해 주세요."
                     409 -> "이미 가입된 이메일이에요."
                     429 -> "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
                     else -> response.networkError ?: "회원가입에 실패했어요. (${response.statusCode})"

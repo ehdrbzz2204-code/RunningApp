@@ -57,8 +57,15 @@ internal class TrackingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                val title = intent.getStringExtra(EXTRA_TITLE) ?: "3km 자유 주행"
-                startRun(title)
+                val title = intent.getStringExtra(EXTRA_TITLE) ?: "2km 자유 주행"
+                val saved = intent.getStringExtra(EXTRA_CHECKPOINT_USER)?.let { MissionCheckpoint(this, it).load() }
+                val previousId = intent.getStringExtra(EXTRA_PREVIOUS_RUN)
+                val previous = previousId?.let {
+                    val points = state.value.takeIf { run -> run.clientRunId == it }?.points.orEmpty()
+                    RunTrackingState(distanceMeters = intent.getDoubleExtra(EXTRA_METERS, 0.0),
+                        elapsedMs = intent.getLongExtra(EXTRA_ELAPSED, 0L), points = points)
+                }
+                startRun(title, previous ?: saved?.run, continuation = previous != null)
             }
             ACTION_PAUSE -> pauseRun()
             ACTION_RESUME -> resumeRun()
@@ -91,30 +98,32 @@ internal class TrackingService : Service() {
         }
     }
 
-    fun startRun(title: String) {
+    fun startRun(title: String, saved: RunTrackingState? = null, continuation: Boolean = false) {
         timerJob?.cancel()
         locationTracker.stopUpdates()
-        locationTracker.reset()
+        locationTracker.reset(saved?.distanceMeters ?: 0.0, saved?.points.orEmpty())
         locationTracker.setPaused(false)
 
-        val runId = UUID.randomUUID().toString()
-        accumulatedMs = 0L
+        val runId = saved?.clientRunId ?: UUID.randomUUID().toString()
+        accumulatedMs = saved?.elapsedMs ?: 0L
         startedRealtimeMs = SystemClock.elapsedRealtime()
 
         _state.value = RunTrackingState(
             clientRunId = runId,
+            previousMeters = if (continuation) saved!!.distanceMeters else 0.0,
+            previousElapsedMs = if (continuation) saved!!.elapsedMs else 0L,
             title = title,
             isActive = true,
             isPaused = false,
-            elapsedMs = 0L,
-            distanceMeters = 0.0,
+            elapsedMs = accumulatedMs,
+            distanceMeters = saved?.distanceMeters ?: 0.0,
             currentPaceSecPerKm = null,
-            avgPaceSecPerKm = null,
-            points = emptyList(),
+            avgPaceSecPerKm = saved?.let { PaceCalculator.computeAvgPaceSecPerKm(it.distanceMeters, it.elapsedMs) },
+            points = saved?.points.orEmpty(),
         )
 
         locationTracker.startUpdates()
-        startForegroundWithNotification(buildNotification(title, isPaused = false, elapsedMs = 0L))
+        startForegroundWithNotification(buildNotification(title, isPaused = false, elapsedMs = accumulatedMs))
         startTimerLoop()
     }
 
@@ -262,6 +271,10 @@ internal class TrackingService : Service() {
         const val ACTION_PAUSE = "com.example.myapplication.action.PAUSE"
         const val ACTION_RESUME = "com.example.myapplication.action.RESUME"
         const val ACTION_STOP = "com.example.myapplication.action.STOP"
+        const val EXTRA_CHECKPOINT_USER = "com.example.myapplication.extra.CHECKPOINT_USER"
+        const val EXTRA_PREVIOUS_RUN = "previousRun"
+        const val EXTRA_METERS = "previousMeters"
+        const val EXTRA_ELAPSED = "previousElapsed"
         const val EXTRA_TITLE = "com.example.myapplication.extra.TITLE"
     }
 }

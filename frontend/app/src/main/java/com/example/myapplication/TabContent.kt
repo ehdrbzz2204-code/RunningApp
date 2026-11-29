@@ -63,9 +63,9 @@ internal fun MissionContent(recommendation: MissionRecommendation?, start: (Stri
             Label(if(recommendation==null)"3회 남음" else "오늘의 미션",11,true)
         }
         Label(recommendation?.title?:"맞춤 미션을 준비하고 있어요",19)
-        Text(recommendation?.description?:"3km 자유 주행을 세 번 완료하면\n러닝 수준을 분석해 첫 미션을 알려드려요.",
+        Text(recommendation?.description?:"2km 자유 주행을 세 번 완료하면\n러닝 수준을 분석해 첫 미션을 알려드려요.",
             color=Muted,fontSize=13.sp,lineHeight=20.sp,textAlign=TextAlign.Center)
-        Action(if(recommendation==null)"첫 측정 시작하기" else "이 훈련을 미션으로 시작"){start(recommendation?.title?:"3km 자유 주행")}
+        Action(if(recommendation==null)"첫 측정 시작하기" else "이 훈련을 미션으로 시작"){start(recommendation?.title?:"2km 자유 주행")}
     }
     HomeHeading("미리 보기","이런 미션을 만나게 돼요")
     Column(verticalArrangement=Arrangement.spacedBy(9.dp)){
@@ -88,7 +88,7 @@ internal fun RecordsContent(lastRun: String?) {
     CardBox {
         if (lastRun == null) {
             Label("아직 러닝 기록이 없어요",16,true)
-            Label("홈에서 첫 3km 자유 주행을 시작해 보세요.",13,false,Muted)
+            Label("홈에서 첫 2km 자유 주행을 시작해 보세요.",13,false,Muted)
         } else {
             Label("최근 러닝 미리보기",16,true)
             Label("러닝 시간 · $lastRun",14)

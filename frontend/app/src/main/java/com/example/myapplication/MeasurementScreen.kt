@@ -1,5 +1,7 @@
 package com.example.myapplication
 
+import androidx.compose.ui.draw.clip
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
@@ -56,6 +58,7 @@ internal fun MeasurementScreen(
     modifier: Modifier,
     trackingState: RunTrackingState,
     stop: () -> Unit,
+    suspendMission: (() -> Unit)? = null,
     toggle: () -> Unit,
     reset: () -> Unit = {},
     recenterTrigger: Int = 0,
@@ -95,7 +98,8 @@ internal fun MeasurementScreen(
                     Label(trackingState.title, 14, true)
                     Box(
                         Modifier.size(48.dp).background(Color.White, CircleShape)
-                            .semantics { contentDescription = statusText },
+                            .clip(CircleShape).clickable(onClick = reset)
+                            .semantics { contentDescription = "내 위치로 이동" },
                         contentAlignment = Alignment.Center,
                     ) { Glyph("미션") }
                 }
@@ -127,13 +131,12 @@ internal fun MeasurementScreen(
                 }
                 HorizontalDivider(color = Ink.copy(.10f))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Row(
-                        Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Box(
+                        // Half the panel padding compensates for the inset from the screen edge.
+                        Modifier.align(Alignment.CenterStart).fillMaxWidth(.5f).offset(x = (-10).dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        RoundControl("종료", "▢", Color(0xffecefeb), 48, stop)
-                        RoundControl("내 위치로 이동", "↺", Color(0xffecefeb), 44, reset)
+                        RoundControl(if (suspendMission == null) "종료" else "미션 중단하고 저장", "▢", Color(0xffecefeb), 48, suspendMission ?: stop)
                     }
                     RoundControl(
                         if (trackingState.isPaused) "계속하기" else "일시정지",
@@ -368,7 +371,7 @@ internal fun EndRunDialog(dismiss: () -> Unit, save: () -> Unit) {
                     Label("러닝을 종료할까요?", 20, true)
                     Label("지금까지의 러닝 기록과 경로를 저장해요.", 13, false, Muted)
                     Action("종료하고 저장하기", save)
-                    TextButton(dismiss, Modifier.fillMaxWidth()) { Label("계속 달리기", 15, true, Muted) }
+                    TextButton(dismiss, Modifier.fillMaxWidth()) { Label("돌아가기", 15, true, Muted) }
                 }
             }
         }

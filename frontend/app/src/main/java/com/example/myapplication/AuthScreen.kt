@@ -169,7 +169,7 @@ internal fun AuthScreen(
 
             Label(
                 value = if (isRegister) {
-                    "비밀번호는 15~128자(공백 포함)로 입력해 주세요."
+                    "5자 이상"
                 } else {
                     "가입한 이메일과 비밀번호로 로그인합니다."
                 },
