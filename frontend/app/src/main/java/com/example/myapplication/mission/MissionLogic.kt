@@ -25,7 +25,15 @@ object MissionRules {
     const val PACE_GOAL_REFERENCE_METERS = 5000
     /** 실시간 판정에서 처음 200m는 GPS 오차로 페이스를 판단하지 않음 */
     const val PACE_WARMUP_METERS = 200.0
-    const val ASSESSMENT_MIN_DISTANCE_METERS = 3000
+    /**
+     * 한 번에 달리는 거리는 지금까지 가장 긴 러닝의 +10% 이내.
+     * (참고: 한 번의 러닝이 최근 30일 최장 거리보다 10% 넘게 길면 과사용 부상이 늘었다는 코호트 연구, PMID 40623829)
+     */
+    const val MAX_SPIKE_RATIO = 1.1
+    /** 거리 늘리기는 100m 단위로 올림. 250m 단위로는 짧은 거리에서 10%를 넘기 쉬움 */
+    const val LONG_STEP_METERS = 100
+    /** 초기 체력 측정 거리. 완전 초보자를 고려해 3km에서 2km로 줄임 (백엔드 minimumDistanceMeters와 같아야 함) */
+    const val ASSESSMENT_MIN_DISTANCE_METERS = 2000
     const val ASSESSMENT_REQUIRED_RUNS = 3
 }
 
@@ -39,6 +47,8 @@ data class Assessment(
     val requiredRuns: Int = MissionRules.ASSESSMENT_REQUIRED_RUNS,
     val status: String,                         // "in_progress" | "completed"
     val baselinePaceSecondsPerKm: Int?,
+    /** 초기 측정 3회 중 실제로 가장 길게 달린 거리. 백엔드가 아직 보내지 않으면 null → 측정 거리(2km)로 간주 */
+    val longestRunMeters: Int? = null,
 ) {
     val completed: Boolean get() = status == "completed" && baselinePaceSecondsPerKm != null
 }
@@ -93,6 +103,10 @@ data class TrainingState(
     val easySuccessStreak: Int = 0,
     val completedMissionCount: Int = 0,
     val recoveryNext: Boolean = false,
+    /** 목표 도전에 성공한 목표. 같은 목표로는 도전 미션을 다시 내지 않음 */
+    val achievedGoal: Goal? = null,
+    /** 지금까지 실제로 달린 가장 긴 거리. 0이면 모름(예전 상태) → 장거리 미션 거리로 대신 */
+    val longestRunMeters: Int = 0,
 )
 
 sealed class Recommendation {
@@ -100,8 +114,11 @@ sealed class Recommendation {
     data class Locked(val completedRuns: Int, val requiredRuns: Int, val remainingRuns: Int, val message: String) : Recommendation()
     /** 측정은 끝났지만 목표 없음 → 목표 설정으로 유도 */
     data class NeedsGoal(val fitness: Fitness, val message: String) : Recommendation()
-    /** 오늘의 미션. trainingState 는 저장해야 다음 추천에 반영됩니다 */
-    data class Ready(val date: String, val fitness: Fitness, val missions: List<Mission>, val trainingState: TrainingState) : Recommendation()
+    /** 오늘의 미션. trainingState 는 저장해야 다음 추천에 반영됩니다. goalAchieved 면 새 목표 설정을 안내 */
+    data class Ready(
+        val date: String, val fitness: Fitness, val missions: List<Mission>, val trainingState: TrainingState,
+        val goalAchieved: Boolean = false, val message: String? = null,
+    ) : Recommendation()
 }
 
 data class GoalIssue(val code: String, val message: String)
@@ -164,14 +181,22 @@ object MissionLogic {
     }
 
     private fun floorTo(m: Double) = floor(m / STEP).toInt() * STEP
+    private fun floorStep(m: Double, step: Int) = floor(m / step).toInt() * step
+
+    private fun longestRun(s: TrainingState) = if (s.longestRunMeters > 0) s.longestRunMeters else s.longDistanceMeters
+
+    /** 이번에 낼 수 있는 가장 긴 미션 거리: 가장 긴 러닝 +10%를 100m 단위로 내림 */
+    fun spikeCapMeters(s: TrainingState): Int =
+        floorStep(longestRun(s) * MissionRules.MAX_SPIKE_RATIO, MissionRules.LONG_STEP_METERS)
     private fun roundTo(m: Double) = (m / STEP).roundToInt() * STEP
+    private fun ceilTo(m: Double) = kotlin.math.ceil(m / STEP).toInt() * STEP
     private fun clamp(v: Int, lo: Int, hi: Int) = min(max(v, lo), max(lo, hi))
 
     /* ---------- 초기 체력 (FR-01) ---------- */
 
     /**
      * 기기에 저장된 초기 측정 기록으로 진행률을 계산합니다 (오프라인 표시용).
-     * 백엔드 summarizeAssessment 와 같은 규칙: 3km 이상 기록의 앞 3회, 총 시간 ÷ 총 거리.
+     * 백엔드 summarizeAssessment 와 같은 규칙: 2km 이상 기록의 앞 3회, 총 시간 ÷ 총 거리.
      * runs 는 저장 순서(오래된 것부터)로 넘깁니다.
      */
     fun summarizeAssessment(runs: List<RunInput>): Assessment {
@@ -179,13 +204,15 @@ object MissionLogic {
             .take(MissionRules.ASSESSMENT_REQUIRED_RUNS)
         val complete = valid.size == MissionRules.ASSESSMENT_REQUIRED_RUNS
         val pace = if (complete) paceOf(valid.sumOf { it.distanceMeters }, valid.sumOf { it.movingSeconds }) else null
-        return Assessment(valid.size, MissionRules.ASSESSMENT_REQUIRED_RUNS, if (complete) "completed" else "in_progress", pace)
+        return Assessment(valid.size, MissionRules.ASSESSMENT_REQUIRED_RUNS, if (complete) "completed" else "in_progress", pace,
+            longestRunMeters = if (complete) valid.maxOf { it.distanceMeters } else null)
     }
 
     private data class Level(val level: Int, val label: String, val slowest: Int)
+    // 2km 측정 기준. 3km 기준 경계(5′15″/6′00″/7′00″/8′00″)를 Riegel 거리 환산식으로 약 2.4% 당김
     private val levels = listOf(
-        Level(5, "중상급", 315), Level(4, "중급", 360), Level(3, "초중급", 420),
-        Level(2, "초급", 480), Level(1, "입문", Int.MAX_VALUE),
+        Level(5, "중상급", 307), Level(4, "중급", 351), Level(3, "초중급", 410),
+        Level(2, "초급", 468), Level(1, "입문", Int.MAX_VALUE),
     )
 
     fun fitnessLevel(baselinePaceSecondsPerKm: Int): Fitness {
@@ -232,15 +259,23 @@ object MissionLogic {
 
     /* ---------- 훈련 상태 ---------- */
 
+    /** 초기 측정에서 실제로 달린 최장 거리. 값이 없으면 측정 거리(2km) */
+    fun assessmentLongestRun(assessment: Assessment): Int =
+        max(MissionRules.ASSESSMENT_MIN_DISTANCE_METERS, assessment.longestRunMeters ?: 0)
+
     fun createTrainingState(assessment: Assessment, goal: Goal): TrainingState {
         require(assessment.completed) { "assessment_not_completed" }
         val base = assessment.baselinePaceSecondsPerKm!!
         val level = fitnessLevel(base).level
-        val easy = intArrayOf(0, 2000, 2500, 3000, 4000, 5000)[level]
-        val tempo = intArrayOf(0, 1500, 2000, 2000, 3000, 3000)[level]
+        // 시작 거리: 레벨별 상한과 "실제로 달려 본 최장 거리" 중 작은 값.
+        // 거리 늘리기는 최장 거리 +10%에서 시작. 예) 2km만 달렸으면 2.2km, 5km를 달렸으면 5.5km
+        val longest = assessmentLongestRun(assessment)
+        val easy = min(intArrayOf(0, 1500, 2000, 2500, 3500, 4500)[level], floorTo(longest.toDouble()))
+        val tempo = min(intArrayOf(0, 1000, 1500, 1500, 2500, 3000)[level], floorTo(longest.toDouble()))
         return adjustStateForGoal(TrainingState(
             easyDistanceMeters = easy,
-            longDistanceMeters = roundTo(easy * 1.5),
+            longDistanceMeters = floorStep(longest * MissionRules.MAX_SPIKE_RATIO, MissionRules.LONG_STEP_METERS),
+            longestRunMeters = longest, // 처음엔 초기 측정 최장 거리
             tempoDistanceMeters = tempo,
             easyPaceSecondsPerKm = base + 60, // 대화 가능한 편한 속도
             tempoPaceSecondsPerKm = base - 5,  // 측정 페이스보다 약간 빠르게
@@ -266,9 +301,9 @@ object MissionLogic {
         val c = capsFor(goal)
         val tempoPace = max(s.tempoPaceSecondsPerKm, c.fastestTempoPace)
         return s.copy(
-            easyDistanceMeters = clamp(s.easyDistanceMeters, MIN_DISTANCE, c.easyMax),
-            longDistanceMeters = clamp(s.longDistanceMeters, MIN_DISTANCE, c.longMax),
-            tempoDistanceMeters = clamp(s.tempoDistanceMeters, MIN_DISTANCE, c.tempoMax),
+            easyDistanceMeters = clamp(s.easyDistanceMeters, MIN_DISTANCE, min(c.easyMax, spikeCapMeters(s))),
+            longDistanceMeters = clamp(s.longDistanceMeters, MIN_DISTANCE, min(c.longMax, spikeCapMeters(s))),
+            tempoDistanceMeters = clamp(s.tempoDistanceMeters, MIN_DISTANCE, min(c.tempoMax, spikeCapMeters(s))),
             tempoPaceSecondsPerKm = tempoPace,
             easyPaceSecondsPerKm = max(s.easyPaceSecondsPerKm, tempoPace + 45),
         )
@@ -290,12 +325,16 @@ object MissionLogic {
         return era * 146097 + doe - 719468
     }
 
-    private fun readyForChallenge(goal: Goal, s: TrainingState): Boolean {
-        if (s.consecutiveSuccess < 1) return false
+    /** 두 목표가 같은 목표인지 (유형과 수치가 모두 같으면 같음) */
+    fun sameGoal(a: Goal?, b: Goal?): Boolean = a != null && a == b
+
+    private fun readyForChallenge(goal: Goal, s: TrainingState, achieved: Boolean): Boolean {
+        if (s.consecutiveSuccess < 1 || achieved) return false
         return when (goal) {
             is Goal.Distance -> s.longDistanceMeters >= goal.targetDistanceMeters
             is Goal.Pace -> s.tempoPaceSecondsPerKm <= goal.targetPaceSecondsPerKm + 5 &&
-                s.tempoDistanceMeters >= MissionRules.PACE_GOAL_REFERENCE_METERS * 0.6
+                s.tempoDistanceMeters >= MissionRules.PACE_GOAL_REFERENCE_METERS * 0.6 &&
+                MissionRules.PACE_GOAL_REFERENCE_METERS <= spikeCapMeters(s) // 기준 거리도 가장 긴 러닝 +10% 이내일 때만
         }
     }
 
@@ -303,34 +342,47 @@ object MissionLogic {
      * 오늘의 미션. 같은 입력이면 항상 같은 결과입니다.
      * @param trainingState 저장된 상태, 처음이면 null (Ready.trainingState 를 저장하세요)
      * @param date 기기 기준 오늘 "YYYY-MM-DD"
+     * @param goalAchieved 선택. 서버의 목표 달성 여부(goalProgress.status == "achieved"). null 이면 훈련 상태의 기록을 씀
      */
-    fun recommendMissions(assessment: Assessment, goal: Goal?, trainingState: TrainingState?, date: String): Recommendation {
+    fun recommendMissions(
+        assessment: Assessment, goal: Goal?, trainingState: TrainingState?, date: String, goalAchieved: Boolean? = null,
+    ): Recommendation {
         if (!assessment.completed) {
             val remaining = assessment.requiredRuns - assessment.completedRuns
             return Recommendation.Locked(assessment.completedRuns, assessment.requiredRuns, remaining,
-                "3km 자유 주행을 ${remaining}번 더 완료하면 맞춤 미션이 열려요.")
+                "${formatKm(MissionRules.ASSESSMENT_MIN_DISTANCE_METERS)} 자유 주행을 ${remaining}번 더 완료하면 맞춤 미션이 열려요.")
         }
         val fitness = fitnessLevel(assessment.baselinePaceSecondsPerKm!!)
         if (goal == null) return Recommendation.NeedsGoal(fitness, "러닝 목표를 설정하면 맞춤 미션을 받을 수 있어요.")
 
-        val s = trainingState?.let { adjustStateForGoal(it, goal) } ?: createTrainingState(assessment, goal)
+        // 측정 최장 거리를 나중에 알게 된 경우(백엔드가 값을 추가하기 전에 만든 상태)에도 반영
+        val s0 = trainingState?.let {
+            adjustStateForGoal(it.copy(longestRunMeters = max(longestRun(it), assessmentLongestRun(assessment))), goal)
+        } ?: createTrainingState(assessment, goal)
+        val achieved = goalAchieved ?: sameGoal(s0.achievedGoal, goal)
+        // 서버가 "아직 달성 전"이라고 하면(목표를 바꿨다가 되돌린 새 목표 등) 예전 달성 기록을 지움
+        val s = if (!achieved && sameGoal(s0.achievedGoal, goal)) s0.copy(achievedGoal = null) else s0
         val even = dayNumber(date) % 2 == 0L
         val types = when {
             s.recoveryNext -> listOf(MissionType.EASY)
             goal is Goal.Distance -> listOf(MissionType.EASY, when {
-                readyForChallenge(goal, s) -> MissionType.GOAL_CHALLENGE
+                readyForChallenge(goal, s, achieved) -> MissionType.GOAL_CHALLENGE
                 even -> MissionType.LONG
                 else -> MissionType.TEMPO
             })
             goal is Goal.Pace -> listOf(MissionType.EASY, when {
-                readyForChallenge(goal, s) -> MissionType.GOAL_CHALLENGE
+                readyForChallenge(goal, s, achieved) -> MissionType.GOAL_CHALLENGE
                 even -> MissionType.TEMPO
                 s.tempoPaceSecondsPerKm - goal.targetPaceSecondsPerKm <= 30 -> MissionType.GOAL_PACE
                 else -> MissionType.LONG
             })
             else -> listOf(MissionType.EASY)
         }
-        return Recommendation.Ready(date, fitness, types.mapIndexed { i, t -> buildMission(t, i, date, goal, s) }, s)
+        return Recommendation.Ready(
+            date, fitness, types.mapIndexed { i, t -> buildMission(t, i, date, goal, s) }, s,
+            goalAchieved = achieved,
+            message = if (achieved) "목표를 달성했어요! 새 목표를 설정하면 다음 단계 미션을 준비할게요." else null,
+        )
     }
 
     private fun buildMission(type: String, index: Int, date: String, goal: Goal, s: TrainingState): Mission {
@@ -397,19 +449,27 @@ object MissionLogic {
     private fun onSuccess(s0: TrainingState, goal: Goal, m: Mission, r: MissionResult): AppliedResult {
         val streak = s0.consecutiveSuccess + 1
         var s = s0.copy(consecutiveSuccess = streak, consecutiveFail = 0, recoveryNext = false,
-            completedMissionCount = s0.completedMissionCount + 1)
+            completedMissionCount = s0.completedMissionCount + 1,
+            longestRunMeters = max(longestRun(s0), r.distanceMeters))
         when (m.type) {
             MissionType.EASY -> {
                 val easyStreak = s0.easySuccessStreak + 1
                 s = s.copy(easySuccessStreak = easyStreak,
                     easyDistanceMeters = s.easyDistanceMeters + if (easyStreak % 2 == 0) STEP else 0)
             }
-            MissionType.LONG -> s = s.copy(longDistanceMeters = max(s.longDistanceMeters + STEP, roundTo(s.longDistanceMeters * 1.1)))
+            // +10% 이내로 100m 단위 증가 (최소 +100m). 가장 긴 러닝 +10% 상한은 adjustStateForGoal에서 적용
+            MissionType.LONG -> s = s.copy(longDistanceMeters = s.longDistanceMeters + max(MissionRules.LONG_STEP_METERS,
+                floorStep(s.longDistanceMeters * (MissionRules.MAX_SPIKE_RATIO - 1), MissionRules.LONG_STEP_METERS)))
             MissionType.TEMPO -> s = s.copy(tempoPaceSecondsPerKm = s.tempoPaceSecondsPerKm - 3,
                 tempoDistanceMeters = s.tempoDistanceMeters + if (streak % 3 == 0) STEP else 0)
             MissionType.GOAL_PACE -> s = s.copy(tempoPaceSecondsPerKm = s.tempoPaceSecondsPerKm - 2)
+            MissionType.GOAL_CHALLENGE -> s = s.copy(achievedGoal = goal)
         }
-        s = adjustStateForGoal(s.copy(easyPaceSecondsPerKm = min(s.easyPaceSecondsPerKm, s.tempoPaceSecondsPerKm + 65)), goal)
+        // 미션보다 길게 달려서 성공했다면 거리 늘리기도 실제 거리까지 따라 올림 (최장 +10% 상한은 adjustStateForGoal에서 적용)
+        s = adjustStateForGoal(s.copy(
+            easyPaceSecondsPerKm = min(s.easyPaceSecondsPerKm, s.tempoPaceSecondsPerKm + 65),
+            longDistanceMeters = max(s.longDistanceMeters, floorStep(r.distanceMeters.toDouble(), MissionRules.LONG_STEP_METERS)),
+        ), goal)
 
         val hint = when (m.type) {
             MissionType.EASY -> if (s.easyDistanceMeters > s0.easyDistanceMeters) "편안한 러닝 거리가 ${formatKm(s.easyDistanceMeters)}로 늘어나요."
@@ -430,7 +490,8 @@ object MissionLogic {
     private fun onFail(s0: TrainingState, goal: Goal, m: Mission, r: MissionResult): AppliedResult {
         val fails = s0.consecutiveFail + 1
         var s = s0.copy(consecutiveFail = fails, consecutiveSuccess = 0, recoveryNext = fails >= 2,
-            easySuccessStreak = 0, completedMissionCount = s0.completedMissionCount + 1)
+            easySuccessStreak = 0, completedMissionCount = s0.completedMissionCount + 1,
+            longestRunMeters = max(longestRun(s0), r.distanceMeters))
         val hints = mutableListOf<String>()
 
         if (r.failReason == "distance_short" || r.failReason == "both") {
@@ -439,7 +500,8 @@ object MissionLogic {
             } else {
                 val target = m.targetDistanceMeters
                 val next = clamp(floorTo(r.distanceMeters.toDouble()),
-                    max(MIN_DISTANCE, roundTo(target * MissionRules.MAX_DECREASE_RATIO)), max(MIN_DISTANCE, target - STEP))
+                    // 올림해야 250m 단위로 맞춰도 20%보다 많이 줄지 않음
+                    max(MIN_DISTANCE, ceilTo(target * MissionRules.MAX_DECREASE_RATIO)), max(MIN_DISTANCE, target - STEP))
                 s = when (m.type) {
                     MissionType.EASY -> s.copy(easyDistanceMeters = next)
                     MissionType.LONG, MissionType.GOAL_CHALLENGE -> s.copy(longDistanceMeters = min(s.longDistanceMeters, next))

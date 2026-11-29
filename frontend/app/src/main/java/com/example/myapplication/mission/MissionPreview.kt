@@ -79,7 +79,7 @@ internal fun MissionPlayground() {
         day = 0; dayStartState = null; state = null; doneIds = emptySet(); feedback = null; trackingId = null
     }
 
-    val assessment = MissionLogic.summarizeAssessment(List(runsDone) { RunInput(3000, basePace.roundToInt() * 3) })
+    val assessment = MissionLogic.summarizeAssessment(List(runsDone) { RunInput(2000, basePace.roundToInt() * 2) })
     val goal = goalOptions[goalIndex].second
     val date = dateOf(START_DAY + day)
     val rec = MissionLogic.recommendMissions(assessment, goal, dayStartState, date)
@@ -97,7 +97,7 @@ internal fun MissionPlayground() {
                     FilterChip(selected = runsDone == n, onClick = { runsDone = n; reset() }, label = { Text("${n}회") })
                 }
             }
-            Label("3km 측정 페이스: ${MissionLogic.formatPace(basePace.roundToInt())}/km", 14, true)
+            Label("2km 측정 페이스: ${MissionLogic.formatPace(basePace.roundToInt())}/km", 14, true)
             Slider(value = basePace, onValueChange = { basePace = it; reset() }, valueRange = 300f..600f)
             Label("목표", 14, true)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -250,7 +250,7 @@ private fun MissionPlaygroundPreview() {
 @Preview(name = "앱 화면 - 미션 열림", showBackground = true, heightDp = 900)
 @Composable
 private fun AppWithMissionPreview() {
-    val assessment = MissionLogic.summarizeAssessment(List(3) { RunInput(3000, 1296) })
+    val assessment = MissionLogic.summarizeAssessment(List(3) { RunInput(2000, 864) })
     val first = (MissionLogic.recommendMissions(assessment, Goal.Distance(5000), null, "2026-11-26") as Recommendation.Ready).missions[0]
     MaterialTheme(colorScheme = previewColors) { RunningApp(MissionRecommendation(first.title, first.description)) }
 }
