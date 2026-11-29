@@ -15,6 +15,14 @@ export const missionRules = Object.freeze({
   paceGoalReferenceMeters: 5000,
   // 실시간 판정에서 처음 200m는 GPS 오차로 페이스를 판단하지 않습니다.
   paceWarmupMeters: 200,
+  // 초기 체력 측정 거리. 완전 초보자를 고려해 3km에서 2km로 줄였습니다.
+  // 측정 기록의 최소 거리 판정은 백엔드 assessmentRequirements.minimumDistanceMeters와 같아야 합니다.
+  assessmentDistanceMeters: 2000,
+  // 한 번에 달리는 거리는 지금까지 가장 긴 러닝의 +10% 이내로 둡니다.
+  // (참고: 한 번의 러닝이 최근 30일 최장 거리보다 10% 넘게 길면 과사용 부상이 늘었다는 코호트 연구, PMID 40623829)
+  maxSpikeRatio: 1.1,
+  // 거리 늘리기는 100m 단위로 올립니다. 250m 단위로는 짧은 거리에서 10%를 넘기 쉽습니다.
+  longStepMeters: 100,
 });
 
 export const missionTypes = Object.freeze({
@@ -40,11 +48,18 @@ export function formatPace(secondsPerKm) {
 
 /** 2000 → "2km", 2500 → "2.5km", 2250 → "2.25km" */
 export function formatKm(meters) {
-  return `${Number((meters / 1000).toFixed(2))}km`;
+  // 10m 단위로 반올림합니다(앱 MissionLogic.kt와 같은 방식). toFixed는 4.255를 4.25로 내리는 경우가 있습니다.
+  return `${Math.round(meters / 10) / 100}km`;
 }
 
 const floorTo = (meters, step = STEP) => Math.floor(meters / step) * step;
 const roundTo = (meters, step = STEP) => Math.round(meters / step) * step;
+const ceilTo = (meters, step = STEP) => Math.ceil(meters / step) * step;
+
+/** 지금까지 실제로 달린 가장 긴 거리. 예전에 저장된 상태에 값이 없으면 장거리 미션 거리로 대신합니다. */
+const longestRun = (s) => s.longestRunMeters ?? s.longDistanceMeters;
+/** 이번에 낼 수 있는 가장 긴 미션 거리: 가장 긴 러닝 +10%를 100m 단위로 내림 */
+export const spikeCapMeters = (s) => floorTo(longestRun(s) * missionRules.maxSpikeRatio, missionRules.longStepMeters);
 const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max));
 
 export function paceOf(distanceMeters, movingSeconds) {
@@ -56,11 +71,13 @@ export function paceOf(distanceMeters, movingSeconds) {
 /* 체력 수준                                                            */
 /* ------------------------------------------------------------------ */
 
+// 2km 측정 기준. 짧은 거리는 같은 사람도 페이스가 빨라지므로, 3km 기준 경계
+// (5′15″ / 6′00″ / 7′00″ / 8′00″)를 Riegel 거리 환산식으로 약 2.4% 당겼습니다.
 const levels = [
-  { level: 5, label: "중상급", slowestPaceSecondsPerKm: 315 },
-  { level: 4, label: "중급", slowestPaceSecondsPerKm: 360 },
-  { level: 3, label: "초중급", slowestPaceSecondsPerKm: 420 },
-  { level: 2, label: "초급", slowestPaceSecondsPerKm: 480 },
+  { level: 5, label: "중상급", slowestPaceSecondsPerKm: 307 }, // 5′07″
+  { level: 4, label: "중급", slowestPaceSecondsPerKm: 351 }, // 5′51″
+  { level: 3, label: "초중급", slowestPaceSecondsPerKm: 410 }, // 6′50″
+  { level: 2, label: "초급", slowestPaceSecondsPerKm: 468 }, // 7′48″
   { level: 1, label: "입문", slowestPaceSecondsPerKm: Infinity },
 ];
 
@@ -112,19 +129,30 @@ export function validateGoal(goal, assessment = null) {
 /* 훈련 상태: 다음 미션 난이도를 결정하는 사용자별 값                          */
 /* ------------------------------------------------------------------ */
 
-const easyDistanceByLevel = { 1: 2000, 2: 2500, 3: 3000, 4: 4000, 5: 5000 };
-const tempoDistanceByLevel = { 1: 1500, 2: 2000, 3: 2000, 4: 3000, 5: 3000 };
+// 시작 거리: 레벨별 상한과 "실제로 달려 본 최장 거리" 중 작은 값입니다.
+// 최장 거리는 초기 측정 3회 중 가장 길게 달린 거리(assessment.longestRunMeters)이고, 없으면 측정 거리 2km입니다.
+// 거리 늘리기는 최장 거리 +10%에서 시작합니다. 예) 2km만 달렸으면 2.2km, 5km를 달렸으면 5.5km
+const easyDistanceByLevel = { 1: 1500, 2: 2000, 3: 2500, 4: 3500, 5: 4500 };
+const tempoDistanceByLevel = { 1: 1000, 2: 1500, 3: 1500, 4: 2500, 5: 3000 };
+
+/** 초기 측정에서 실제로 달린 최장 거리. 백엔드가 아직 보내지 않으면 측정 거리(2km) */
+export function assessmentLongestRun(assessment) {
+  const longest = assessment?.longestRunMeters;
+  return Number.isFinite(longest) ? Math.max(missionRules.assessmentDistanceMeters, Math.round(longest))
+    : missionRules.assessmentDistanceMeters;
+}
 
 /** 초기 측정 완료 후 첫 추천 때 만들고, 이후 미션 결과마다 갱신해 저장합니다. */
 export function createTrainingState(assessment, goal) {
   if (assessment?.status !== "completed") throw new Error("assessment_not_completed");
   const base = assessment.baselinePaceSecondsPerKm;
   const { level } = fitnessLevel(base);
-  const easy = easyDistanceByLevel[level];
+  const longest = assessmentLongestRun(assessment);
   return adjustStateForGoal({
-    easyDistanceMeters: easy,
-    longDistanceMeters: roundTo(easy * 1.5),
-    tempoDistanceMeters: tempoDistanceByLevel[level],
+    easyDistanceMeters: Math.min(easyDistanceByLevel[level], floorTo(longest)),
+    longDistanceMeters: floorTo(longest * missionRules.maxSpikeRatio, missionRules.longStepMeters),
+    longestRunMeters: longest, // 지금까지 가장 긴 러닝 (처음엔 초기 측정 최장 거리)
+    tempoDistanceMeters: Math.min(tempoDistanceByLevel[level], floorTo(longest)),
     easyPaceSecondsPerKm: base + 60, // 대화가 가능한 편한 속도
     tempoPaceSecondsPerKm: base - 5, // 측정 페이스보다 약간 빠르게
     consecutiveSuccess: 0,
@@ -132,6 +160,7 @@ export function createTrainingState(assessment, goal) {
     easySuccessStreak: 0, // 편안한 러닝 연속 성공 수 (2회마다 거리 +250m)
     completedMissionCount: 0,
     recoveryNext: false,
+    achievedGoal: null, // 목표 도전에 성공한 목표. 같은 목표로는 도전 미션을 다시 내지 않음
   }, goal);
 }
 
@@ -158,11 +187,12 @@ function capsFor(goal) {
 export function adjustStateForGoal(state, goal) {
   const c = capsFor(goal);
   const tempoPace = Math.max(state.tempoPaceSecondsPerKm, c.fastestTempoPace);
+  const spikeCap = spikeCapMeters(state);
   return {
     ...state,
-    easyDistanceMeters: clamp(state.easyDistanceMeters, MIN_DISTANCE, c.easyMax),
-    longDistanceMeters: clamp(state.longDistanceMeters, MIN_DISTANCE, c.longMax),
-    tempoDistanceMeters: clamp(state.tempoDistanceMeters, MIN_DISTANCE, c.tempoMax),
+    easyDistanceMeters: clamp(state.easyDistanceMeters, MIN_DISTANCE, Math.min(c.easyMax, spikeCap)),
+    longDistanceMeters: clamp(state.longDistanceMeters, MIN_DISTANCE, Math.min(c.longMax, spikeCap)),
+    tempoDistanceMeters: clamp(state.tempoDistanceMeters, MIN_DISTANCE, Math.min(c.tempoMax, spikeCap)),
     tempoPaceSecondsPerKm: tempoPace,
     easyPaceSecondsPerKm: Math.max(state.easyPaceSecondsPerKm, tempoPace + 45),
   };
@@ -172,11 +202,20 @@ export function adjustStateForGoal(state, goal) {
 /* 미션 추천                                                            */
 /* ------------------------------------------------------------------ */
 
-function readyForChallenge(goal, s) {
-  if (s.consecutiveSuccess < 1) return false;
+/** 두 목표가 같은 목표인지 (유형과 수치가 모두 같으면 같음) */
+export function sameGoal(a, b) {
+  if (!a || !b || a.type !== b.type) return false;
+  return a.type === "distance"
+    ? a.targetDistanceMeters === b.targetDistanceMeters
+    : a.targetPaceSecondsPerKm === b.targetPaceSecondsPerKm;
+}
+
+function readyForChallenge(goal, s, achieved) {
+  if (s.consecutiveSuccess < 1 || achieved) return false;
   if (goal.type === "distance") return s.longDistanceMeters >= goal.targetDistanceMeters;
   return s.tempoPaceSecondsPerKm <= goal.targetPaceSecondsPerKm + 5 &&
-    s.tempoDistanceMeters >= missionRules.paceGoalReferenceMeters * 0.6;
+    s.tempoDistanceMeters >= missionRules.paceGoalReferenceMeters * 0.6 &&
+    missionRules.paceGoalReferenceMeters <= spikeCapMeters(s); // 기준 거리도 가장 긴 러닝 +10% 이내일 때만
 }
 
 function dayNumber(date) {
@@ -193,8 +232,10 @@ function dayNumber(date) {
  * @param goal getActiveGoal() 결과 또는 null
  * @param trainingState 저장된 훈련 상태 또는 null(처음이면 새로 만들어 반환)
  * @param date 사용자 기준 날짜 "YYYY-MM-DD" (앱이 기기 날짜로 보냅니다)
+ * @param goalAchieved 선택. 서버가 목표 ID별로 관리하는 달성 여부(goalProgress.status === "achieved").
+ *   넘기면 이 값을 따르고, 없으면 훈련 상태의 achievedGoal 기록을 씁니다.
  */
-export function recommendMissions({ assessment, goal, trainingState = null, date }) {
+export function recommendMissions({ assessment, goal, trainingState = null, date, goalAchieved }) {
   if (assessment?.status !== "completed") {
     const completedRuns = assessment?.completedRuns ?? 0;
     const requiredRuns = assessment?.requiredRuns ?? 3;
@@ -212,18 +253,26 @@ export function recommendMissions({ assessment, goal, trainingState = null, date
     return { status: "needs_goal", fitness, message: "러닝 목표를 설정하면 맞춤 미션을 받을 수 있어요." };
   }
 
-  const state = trainingState ? adjustStateForGoal(trainingState, goal) : createTrainingState(assessment, goal);
+  // 측정 최장 거리를 나중에 알게 된 경우(백엔드가 값을 추가하기 전에 만든 상태)에도 반영합니다.
+  const known = trainingState && {
+    ...trainingState,
+    longestRunMeters: Math.max(longestRun(trainingState), assessmentLongestRun(assessment)),
+  };
+  let state = known ? adjustStateForGoal(known, goal) : createTrainingState(assessment, goal);
+  const achieved = typeof goalAchieved === "boolean" ? goalAchieved : sameGoal(state.achievedGoal, goal);
+  // 서버가 "아직 달성 전"이라고 하면(목표를 바꿨다가 되돌린 새 목표 등) 예전 달성 기록을 지웁니다.
+  if (!achieved && sameGoal(state.achievedGoal, goal)) state = { ...state, achievedGoal: null };
   const day = dayNumber(date);
   let types;
   if (state.recoveryNext) {
     types = [missionTypes.easy];
   } else if (goal.type === "distance") {
-    const second = readyForChallenge(goal, state) ? missionTypes.goalChallenge
+    const second = readyForChallenge(goal, state, achieved) ? missionTypes.goalChallenge
       : day % 2 === 0 ? missionTypes.long : missionTypes.tempo;
     types = [missionTypes.easy, second];
   } else {
     const nearGoal = state.tempoPaceSecondsPerKm - goal.targetPaceSecondsPerKm <= 30;
-    const second = readyForChallenge(goal, state) ? missionTypes.goalChallenge
+    const second = readyForChallenge(goal, state, achieved) ? missionTypes.goalChallenge
       : day % 2 === 0 ? missionTypes.tempo
       : nearGoal ? missionTypes.goalPace : missionTypes.long;
     types = [missionTypes.easy, second];
@@ -233,6 +282,8 @@ export function recommendMissions({ assessment, goal, trainingState = null, date
     status: "ready",
     date,
     fitness,
+    goalAchieved: achieved,
+    message: achieved ? "목표를 달성했어요! 새 목표를 설정하면 다음 단계 미션을 준비할게요." : null,
     missions: types.map((type, index) => buildMission(type, index, date, goal, state)),
     trainingState: state,
   };
@@ -360,7 +411,8 @@ export function applyMissionResult({ trainingState, goal, mission, result }) {
 function onSuccess(s0, goal, mission, result) {
   const streak = s0.consecutiveSuccess + 1;
   let s = { ...s0, consecutiveSuccess: streak, consecutiveFail: 0, recoveryNext: false,
-    completedMissionCount: s0.completedMissionCount + 1 };
+    completedMissionCount: s0.completedMissionCount + 1,
+    longestRunMeters: Math.max(longestRun(s0), result.distanceMeters) };
   let nextHint;
   switch (mission.type) {
     case missionTypes.easy:
@@ -368,7 +420,9 @@ function onSuccess(s0, goal, mission, result) {
       if (s.easySuccessStreak % 2 === 0) s.easyDistanceMeters += STEP;
       break;
     case missionTypes.long:
-      s.longDistanceMeters = Math.max(s.longDistanceMeters + STEP, roundTo(s.longDistanceMeters * 1.1));
+      // +10% 이내로 100m 단위 증가 (최소 +100m). 가장 긴 러닝 +10% 상한은 adjustStateForGoal에서 적용
+      s.longDistanceMeters += Math.max(missionRules.longStepMeters,
+        floorTo(s.longDistanceMeters * (missionRules.maxSpikeRatio - 1), missionRules.longStepMeters));
       break;
     case missionTypes.tempo:
       s.tempoPaceSecondsPerKm -= 3;
@@ -379,10 +433,15 @@ function onSuccess(s0, goal, mission, result) {
       nextHint = "목표 페이스에 한 걸음 더 가까워졌어요.";
       break;
     case missionTypes.goalChallenge:
+      s.achievedGoal = goal.type === "distance"
+        ? { type: "distance", targetDistanceMeters: goal.targetDistanceMeters }
+        : { type: "pace", targetPaceSecondsPerKm: goal.targetPaceSecondsPerKm };
       nextHint = "목표를 달성했어요! 새로운 목표를 설정해 보세요.";
       break;
   }
   s.easyPaceSecondsPerKm = Math.min(s.easyPaceSecondsPerKm, s.tempoPaceSecondsPerKm + 65);
+  // 미션보다 길게 달려서 성공했다면 거리 늘리기도 실제 거리까지 따라 올립니다 (최장 +10% 상한은 아래에서 적용).
+  s.longDistanceMeters = Math.max(s.longDistanceMeters, floorTo(result.distanceMeters, missionRules.longStepMeters));
   s = adjustStateForGoal(s, goal);
   if (mission.type === missionTypes.easy) {
     nextHint = s.easyDistanceMeters > s0.easyDistanceMeters
@@ -409,7 +468,8 @@ function onSuccess(s0, goal, mission, result) {
 function onFail(s0, goal, mission, result) {
   const fails = s0.consecutiveFail + 1;
   let s = { ...s0, consecutiveFail: fails, consecutiveSuccess: 0, recoveryNext: fails >= 2, easySuccessStreak: 0,
-    completedMissionCount: s0.completedMissionCount + 1 };
+    completedMissionCount: s0.completedMissionCount + 1,
+    longestRunMeters: Math.max(longestRun(s0), result.distanceMeters) };
   const hints = [];
 
   if (result.failReason === "distance_short" || result.failReason === "both") {
@@ -419,7 +479,8 @@ function onFail(s0, goal, mission, result) {
       const target = mission.targetDistanceMeters;
       const next = clamp(
         floorTo(result.distanceMeters),
-        Math.max(MIN_DISTANCE, roundTo(target * missionRules.maxDecreaseRatio)),
+        // 올림해야 250m 단위로 맞춰도 20%보다 많이 줄지 않습니다.
+        Math.max(MIN_DISTANCE, ceilTo(target * missionRules.maxDecreaseRatio)),
         Math.max(MIN_DISTANCE, target - STEP),
       );
       if (mission.type === missionTypes.easy) s.easyDistanceMeters = next;

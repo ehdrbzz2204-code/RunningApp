@@ -3,11 +3,11 @@ import { test } from "node:test";
 import { normalizeGoal, summarizeAssessment } from "../backend/runner-profile.mjs";
 import {
   applyMissionResult, createTrainingState, evaluateMission, fitnessLevel, formatKm, formatPace,
-  missionTypes, recommendMissions, trackMission, validateGoal,
+  missionTypes, recommendMissions, sameGoal, spikeCapMeters, trackMission, validateGoal,
 } from "./mission-logic.mjs";
 
 // 백엔드와 같은 방식으로 초기 측정 결과를 만듭니다.
-const assessed = (pace) => summarizeAssessment([3000, 3000, 3000].map((d) => ({ distanceMeters: d, movingSeconds: pace * 3 })));
+const assessed = (pace) => summarizeAssessment([2000, 2000, 2000].map((d) => ({ distanceMeters: d, movingSeconds: pace * 2 })));
 const run = (distanceMeters, pace) => ({ distanceMeters: Math.round(distanceMeters), movingSeconds: Math.round(distanceMeters / 1000 * pace) });
 const EVEN_DAY = "2026-11-26"; // 날짜별 2번째 미션 순환 확인용
 const ODD_DAY = "2026-11-27";
@@ -31,7 +31,8 @@ test("측정 완료 + 목표 없음이면 needs_goal", () => {
 });
 
 test("체력 레벨 경계", () => {
-  assert.deepEqual([315, 316, 420, 480, 481].map((p) => fitnessLevel(p).level), [5, 4, 3, 2, 1]);
+  // 2km 측정 기준 경계: 5′07″ / 5′51″ / 6′50″ / 7′48″
+  assert.deepEqual([307, 308, 351, 352, 410, 411, 468, 469].map((p) => fitnessLevel(p).level), [5, 4, 4, 3, 3, 2, 2, 1]);
 });
 
 test("FR-03: 목표 범위와 현실성 확인", () => {
@@ -55,7 +56,7 @@ test("FR-04: 거리와 페이스가 명시되고 체력에 따라 다르다", ()
     assert.ok(m.targetDistanceMeters >= 1000 && m.maxPaceSecondsPerKm > 0 && m.recommendedPaceSecondsPerKm > 0);
     assert.ok(m.title && m.description);
   }
-  assert.equal(beginner.missions[0].title, "편안하게 2km 달리기");
+  assert.equal(beginner.missions[0].title, "편안하게 1.5km 달리기"); // 입문은 측정 거리(2km)보다 짧게 시작
   assert.ok(beginner.missions[0].targetDistanceMeters < mid.missions[0].targetDistanceMeters);
   assert.ok(beginner.missions[0].recommendedPaceSecondsPerKm > mid.missions[0].recommendedPaceSecondsPerKm);
 });
@@ -90,11 +91,12 @@ test("판정: GPS 오차 2퍼센트 허용, 실제 값 저장", () => {
 test("UC-02 4a: 미달성이면 다음 거리를 낮추되 최대 20퍼센트까지만", () => {
   const goal = { type: "distance", targetDistanceMeters: 10000 };
   const rec = recommendMissions({ assessment: assessed(432), goal, date: EVEN_DAY });
-  const m = rec.missions[0]; // 편안하게 2.5km
+  const m = rec.missions[0]; // 편안하게 2km
   const result = evaluateMission(m, run(1200, 480));
   const next = applyMissionResult({ trainingState: rec.trainingState, goal, mission: m, result });
-  assert.equal(next.trainingState.easyDistanceMeters, 2000);
-  assert.match(next.feedback.nextHint, /2km/);
+  assert.equal(next.trainingState.easyDistanceMeters, 1750); // 2km의 80%(1.6km)를 250m 단위로 올림
+  assert.ok(next.trainingState.easyDistanceMeters >= m.targetDistanceMeters * 0.8);
+  assert.match(next.feedback.nextHint, /1\.75km/);
   assert.equal(next.feedback.title, "아쉽게 미달성");
 });
 
@@ -154,7 +156,56 @@ for (const goal of [{ type: "distance", targetDistanceMeters: 5000 }, { type: "p
   });
 }
 
-test("편안한 러닝은 2회 연속 성공마다 250m 늘어난다 (하루 2개 미션이어도)", () => {
+/** 권장 페이스로 매일 모든 미션을 성공하다가 목표 도전에 성공한 직후의 상태와 다음 날짜 */
+function untilGoalAchieved(goal) {
+  let state = null;
+  const start = Date.parse("2026-11-01T00:00:00Z");
+  for (let i = 0; i < 60; i++) {
+    const date = new Date(start + i * 86_400_000).toISOString().slice(0, 10);
+    const rec = recommendMissions({ assessment: assessed(432), goal, trainingState: state, date });
+    state = rec.trainingState;
+    for (const m of rec.missions) {
+      const next = applyMissionResult({ trainingState: state, goal, mission: m,
+        result: evaluateMission(m, run(m.targetDistanceMeters, m.recommendedPaceSecondsPerKm)) });
+      state = next.trainingState;
+      if (next.goalAchieved) return { state, nextDay: i + 1, start };
+    }
+  }
+  throw new Error("목표 도전까지 도달하지 못함");
+}
+
+for (const goal of [{ type: "distance", targetDistanceMeters: 5000 }, { type: "pace", targetPaceSecondsPerKm: 400 }]) {
+  test(`목표 도전에 성공하면 같은 목표로는 도전 미션이 다시 나오지 않는다 (${goal.type})`, () => {
+    const { state, nextDay, start } = untilGoalAchieved(goal);
+    assert.ok(sameGoal(state.achievedGoal, goal));
+    for (let d = 0; d < 10; d++) {
+      const date = new Date(start + (nextDay + d) * 86_400_000).toISOString().slice(0, 10);
+      const rec = recommendMissions({ assessment: assessed(432), goal, trainingState: state, date });
+      assert.equal(rec.goalAchieved, true);
+      assert.match(rec.message, /새 목표/);
+      assert.ok(rec.missions.every((m) => m.type !== missionTypes.goalChallenge), `${date}에 도전 미션이 다시 나옴`);
+    }
+  });
+}
+
+test("목표를 달성한 뒤 새 목표로 바꾸면 그 목표를 향해 다시 진행한다", () => {
+  const { state, nextDay, start } = untilGoalAchieved({ type: "distance", targetDistanceMeters: 5000 });
+  const newGoal = { type: "distance", targetDistanceMeters: 7000 };
+  const date = new Date(start + nextDay * 86_400_000).toISOString().slice(0, 10);
+  const rec = recommendMissions({ assessment: assessed(432), goal: newGoal, trainingState: state, date });
+  assert.equal(rec.goalAchieved, false);
+  assert.equal(rec.message, null);
+  assert.equal(rec.missions.length, 2);
+});
+
+test("목표가 같은지 비교", () => {
+  assert.ok(sameGoal({ type: "distance", targetDistanceMeters: 5000 }, { type: "distance", targetDistanceMeters: 5000 }));
+  assert.ok(!sameGoal({ type: "distance", targetDistanceMeters: 5000 }, { type: "distance", targetDistanceMeters: 7000 }));
+  assert.ok(!sameGoal({ type: "pace", targetPaceSecondsPerKm: 400 }, { type: "distance", targetDistanceMeters: 400 }));
+  assert.ok(!sameGoal(null, { type: "pace", targetPaceSecondsPerKm: 400 }));
+});
+
+test("편안한 러닝은 2회 연속 성공마다 늘어난다 (하루 2개 미션이어도, 최장 거리 +10% 이내)", () => {
   const goal = { type: "distance", targetDistanceMeters: 10000 };
   let state = null;
   for (const date of [EVEN_DAY, ODD_DAY]) {
@@ -165,7 +216,146 @@ test("편안한 러닝은 2회 연속 성공마다 250m 늘어난다 (하루 2�
       state = applyMissionResult({ trainingState: state, goal, mission: m, result }).trainingState;
     }
   }
-  assert.equal(state.easyDistanceMeters, 2750);
+  // 2회 연속 성공으로 +250m(2.25km)가 되어야 하지만, 아직 최장 거리가 2km라 2.2km로 제한
+  assert.equal(state.easyDistanceMeters, 2200);
+});
+
+test("어떤 미션도 지금까지 가장 긴 러닝(측정 2km 포함)의 +10%를 넘지 않는다", () => {
+  const goals = [{ type: "distance", targetDistanceMeters: 5000 }, { type: "distance", targetDistanceMeters: 10000 },
+    { type: "pace", targetPaceSecondsPerKm: 380 }];
+  const start = Date.parse("2026-11-01T00:00:00Z");
+  for (const pace of [300, 345, 400, 432, 470, 560]) for (const goal of goals) {
+    let state = null;
+    let longest = 2000; // 초기 측정 거리
+    for (let i = 0; i < 60; i++) {
+      const date = new Date(start + i * 86_400_000).toISOString().slice(0, 10);
+      const rec = recommendMissions({ assessment: assessed(pace), goal, trainingState: state, date });
+      state = rec.trainingState;
+      for (const [j, m] of rec.missions.entries()) {
+        assert.ok(m.targetDistanceMeters <= longest * 1.1 + 1e-9,
+          `${pace}초 ${goal.type} ${date} ${m.title}: 최장 ${longest}m의 +10% 초과`);
+        const fails = (i + j) % 7 === 5; // 가끔 실패도 섞음
+        const distance = fails ? Math.round(m.targetDistanceMeters * 0.6) : m.targetDistanceMeters;
+        const result = evaluateMission(m, run(distance, fails ? m.maxPaceSecondsPerKm + 20 : m.recommendedPaceSecondsPerKm));
+        state = applyMissionResult({ trainingState: state, goal, mission: m, result }).trainingState;
+        longest = Math.max(longest, result.distanceMeters);
+        assert.equal(state.longestRunMeters, longest);
+      }
+    }
+  }
+});
+
+test("거리 늘리기는 2.2km에서 시작해 성공할 때마다 +10% 이내로 늘어난다", () => {
+  const goal = { type: "distance", targetDistanceMeters: 10000 };
+  let state = null;
+  const longs = [];
+  const start = Date.parse("2026-11-01T00:00:00Z");
+  for (let i = 0; i < 30; i++) {
+    const date = new Date(start + i * 86_400_000).toISOString().slice(0, 10);
+    const rec = recommendMissions({ assessment: assessed(300), goal, trainingState: state, date }); // 중상급도 같은 시작
+    state = rec.trainingState;
+    for (const m of rec.missions) {
+      if (m.type === missionTypes.long) longs.push(m.targetDistanceMeters);
+      state = applyMissionResult({ trainingState: state, goal, mission: m,
+        result: evaluateMission(m, run(m.targetDistanceMeters, m.recommendedPaceSecondsPerKm)) }).trainingState;
+    }
+  }
+  assert.equal(longs[0], 2200);
+  assert.deepEqual(longs.slice(0, 5), [2200, 2400, 2600, 2800, 3000]);
+  for (let i = 1; i < longs.length; i++) {
+    assert.ok(longs[i] > longs[i - 1] && longs[i] <= longs[i - 1] * 1.1, `${longs[i - 1]} → ${longs[i]}`);
+  }
+});
+
+test("가장 긴 러닝 기록이 없는 예전 상태도 장거리 거리를 기준으로 동작한다", () => {
+  const goal = { type: "distance", targetDistanceMeters: 10000 };
+  const rec = recommendMissions({ assessment: assessed(432), goal, date: EVEN_DAY });
+  const { longestRunMeters, ...legacy } = { ...rec.trainingState, longDistanceMeters: 4000 };
+  assert.equal(spikeCapMeters(legacy), 4400);
+  const again = recommendMissions({ assessment: assessed(432), goal, trainingState: legacy, date: EVEN_DAY });
+  assert.ok(again.missions.every((m) => m.targetDistanceMeters <= 4400));
+});
+
+test("초기 측정에서 더 길게 달렸으면 그 거리를 기준으로 시작한다 (실력 반영)", () => {
+  const goal = { type: "distance", targetDistanceMeters: 10000 };
+  const strong = { ...assessed(300), longestRunMeters: 5000 }; // 중상급, 측정 때 5km까지 달림
+  const missions = [EVEN_DAY, ODD_DAY].flatMap((date) => recommendMissions({ assessment: strong, goal, date }).missions);
+  const byType = Object.fromEntries(missions.map((m) => [m.type, m.targetDistanceMeters]));
+  assert.equal(byType.easy, 4500);
+  assert.equal(byType.long, 5500); // 5km +10%
+  assert.equal(byType.tempo, 3000);
+  assert.ok(missions.every((m) => m.targetDistanceMeters <= 5500));
+
+  const beginner = { ...assessed(560), longestRunMeters: 5000 }; // 입문은 오래 걸었어도 편안한 러닝은 레벨 상한
+  const first = recommendMissions({ assessment: beginner, goal, date: EVEN_DAY });
+  assert.equal(first.missions[0].targetDistanceMeters, 1500);
+
+  // 값이 없거나 측정 거리보다 짧으면 2km로 본다
+  for (const longestRunMeters of [undefined, 1500]) {
+    const state = recommendMissions({ assessment: { ...assessed(300), longestRunMeters }, goal, date: EVEN_DAY }).trainingState;
+    assert.equal(state.longestRunMeters, 2000);
+    assert.equal(state.longDistanceMeters, 2200);
+  }
+});
+
+test("측정 최장 거리를 나중에 받아도 기존 훈련 상태에 반영한다", () => {
+  const goal = { type: "distance", targetDistanceMeters: 10000 };
+  const before = recommendMissions({ assessment: assessed(300), goal, date: EVEN_DAY }).trainingState;
+  assert.equal(before.longestRunMeters, 2000);
+  const after = recommendMissions({ assessment: { ...assessed(300), longestRunMeters: 5000 }, goal,
+    trainingState: before, date: ODD_DAY });
+  assert.equal(after.trainingState.longestRunMeters, 5000);
+  assert.equal(spikeCapMeters(after.trainingState), 5500);
+});
+
+test("측정 최장 거리로 시작해도 이후 미션은 최장 거리 +10%를 넘지 않는다", () => {
+  const goal = { type: "distance", targetDistanceMeters: 10000 };
+  const assessment = { ...assessed(345), longestRunMeters: 4000 };
+  let state = null;
+  let longest = 4000;
+  const start = Date.parse("2026-11-01T00:00:00Z");
+  for (let i = 0; i < 40; i++) {
+    const date = new Date(start + i * 86_400_000).toISOString().slice(0, 10);
+    const rec = recommendMissions({ assessment, goal, trainingState: state, date });
+    state = rec.trainingState;
+    for (const m of rec.missions) {
+      assert.ok(m.targetDistanceMeters <= longest * 1.1 + 1e-9, `${date} ${m.title}`);
+      const result = evaluateMission(m, run(m.targetDistanceMeters, m.recommendedPaceSecondsPerKm));
+      state = applyMissionResult({ trainingState: state, goal, mission: m, result }).trainingState;
+      longest = Math.max(longest, result.distanceMeters);
+    }
+  }
+});
+
+test("미션보다 길게 달려서 성공하면 거리 늘리기가 실제 거리까지 따라 올라간다", () => {
+  const goal = { type: "distance", targetDistanceMeters: 3000 };
+  const rec = recommendMissions({ assessment: assessed(420), goal, date: EVEN_DAY });
+  const easy = rec.missions[0]; // 편안하게 2km
+  assert.equal(rec.trainingState.longDistanceMeters, 2200);
+  const next = applyMissionResult({ trainingState: rec.trainingState, goal, mission: easy,
+    result: evaluateMission(easy, run(3000, 420)) }); // 실제로는 3km를 달림
+  assert.equal(next.trainingState.longestRunMeters, 3000);
+  assert.equal(next.trainingState.longDistanceMeters, 3000);
+  // 다음 날 바로 3km 목표 도전 (백엔드 "achieved goals…" 테스트와 같은 흐름)
+  const tomorrow = recommendMissions({ assessment: assessed(420), goal, trainingState: next.trainingState, date: ODD_DAY });
+  assert.ok(tomorrow.missions.some((m) => m.type === missionTypes.goalChallenge));
+  assert.ok(tomorrow.missions.every((m) => m.targetDistanceMeters <= 3300));
+});
+
+test("서버가 알려 준 목표 달성 여부(goalAchieved)를 우선한다", () => {
+  const goal = { type: "distance", targetDistanceMeters: 5000 };
+  const { state, nextDay, start } = untilGoalAchieved(goal);
+  const date = new Date(start + nextDay * 86_400_000).toISOString().slice(0, 10);
+  // 목표를 바꿨다가 되돌려서 서버가 "아직 달성 전"이라고 하는 경우
+  const reset = recommendMissions({ assessment: assessed(432), goal, trainingState: state, date, goalAchieved: false });
+  assert.equal(reset.goalAchieved, false);
+  assert.equal(reset.trainingState.achievedGoal, null);
+  // 서버가 "달성"이라고 하면 상태에 기록이 없어도 도전을 내지 않는다
+  const fresh = recommendMissions({ assessment: assessed(432), goal, date, goalAchieved: true });
+  assert.equal(fresh.goalAchieved, true);
+  assert.ok(fresh.missions.every((m) => m.type !== missionTypes.goalChallenge));
+  // 값을 안 넘기면 예전처럼 상태 기록을 쓴다
+  assert.equal(recommendMissions({ assessment: assessed(432), goal, trainingState: state, date }).goalAchieved, true);
 });
 
 test("실시간 진행률·남은 거리·필요 페이스·GPS 끊김", () => {
@@ -185,7 +375,7 @@ test("실시간 진행률·남은 거리·필요 페이스·GPS 끊김", () => {
 test("표시 형식", () => {
   assert.equal(formatPace(432), "7′12″");
   assert.equal(formatPace(null), "—");
-  assert.deepEqual([2000, 2500, 2250].map(formatKm), ["2km", "2.5km", "2.25km"]);
+  assert.deepEqual([2000, 2500, 2250, 4255, 1234].map(formatKm), ["2km", "2.5km", "2.25km", "4.26km", "1.23km"]);
 });
 
 test("결과는 JSON으로 그대로 저장·응답할 수 있다", () => {
