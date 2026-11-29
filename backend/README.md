@@ -26,7 +26,7 @@ node backend/server.mjs
 | `GET /auth/me` | `200`과 `{"user": ...}` | 현재 토큰의 계정 정보를 반환합니다. |
 | `POST /auth/logout` | `204` | 요청에 사용된 토큰을 폐기합니다. |
 
-이메일은 앞뒤 공백을 제거하고 소문자로 저장합니다. 가입 비밀번호는 15~128자이며 앞뒤 공백도 비밀번호의 일부입니다. 이메일과 비밀번호 형식이 맞지 않으면 `400 invalid_registration` 또는 `400 invalid_login`, 이미 등록된 이메일은 `409 email_unavailable`, 로그인 정보가 틀리면 `401 invalid_credentials`를 반환합니다. 가입·로그인 요청이 서버의 처리 한도를 넘으면 `429 too_many_requests`를 반환합니다.
+이메일은 앞뒤 공백을 제거하고 소문자로 저장합니다. 가입 비밀번호는 5자 이상이며 앞뒤 공백도 비밀번호의 일부입니다. 이메일과 비밀번호 형식이 맞지 않으면 `400 invalid_registration` 또는 `400 invalid_login`, 이미 등록된 이메일은 `409 email_unavailable`, 로그인 정보가 틀리면 `401 invalid_credentials`를 반환합니다. 가입·로그인 요청이 서버의 처리 한도를 넘으면 `429 too_many_requests`를 반환합니다.
 
 앱은 로그인 응답의 토큰을 기기의 보안 저장소에 보관하고 `Authorization: Bearer <accessToken>`으로 전송합니다. 러닝, 초기 체력, 목표 API는 로그인 토큰에서 계정 ID를 확인합니다. 토큰은 7일 후 만료되며 로그아웃하거나 만료된 토큰으로 보호된 API를 호출하면 `401 unauthorized`를 반환합니다. 새로 로그인해도 계정 ID는 동일합니다.
 

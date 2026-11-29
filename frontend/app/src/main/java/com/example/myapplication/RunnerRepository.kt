@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 
 internal data class RunnerData(
     val completed: Int, val baseline: Int?, val week: JSONObject, val month: JSONObject,
-    val goal: JSONObject?, val missions: List<DashboardMission>, val history: List<JSONObject>
+    val goal: JSONObject?, val missions: List<DashboardMission>, val history: List<JSONObject>, val achievedGoalId: String? = null
 )
 
 internal fun km(meters: Int) = String.format(Locale.ROOT, "%.2f", meters / 1000.0)
@@ -32,7 +32,8 @@ internal class RunnerRepository(context: Context, private val session: SavedSess
         return RunnerData(json.getInt("completed"),json.optInt("baseline").takeIf { it>0 },json.getJSONObject("week"),json.getJSONObject("month"),
             json.optJSONObject("goal"), List(offers.length()){i->offers.getJSONObject(i).let{
                 DashboardMission(it.getString("title"),it.getString("description"),it.getString("id"))
-            }}, List(history.length()){i->history.getJSONObject(i)})
+            }}, List(history.length()){i->history.getJSONObject(i)}, json.optJSONObject("goalProgress")
+                ?.takeIf { it.optString("status") == "achieved" }?.getString("goalId"))
     }
     private val token = session.accessToken
     fun enqueue(run: RunTrackingState, missionId: String?, assessment: Boolean): String {
@@ -63,7 +64,8 @@ internal class RunnerRepository(context: Context, private val session: SavedSess
     }
     suspend fun load(): RunnerData {
         val assessment=api.accountJson(token,"/assessment")
-        val goal=api.accountJson(token,"/goals/active").optJSONObject("goal")
+        val goalResponse = api.accountJson(token,"/goals/active")
+        val goal = goalResponse.optJSONObject("goal")
         val week=api.accountJson(token,"/stats?period=week")
         val month=api.accountJson(token,"/stats?period=month")
         val offers=api.accountJson(token,"/missions/recommend","POST",JSONObject().put("date",dateText("yyyy-MM-dd","Asia/Seoul"))).optJSONArray("missions")
@@ -76,7 +78,7 @@ internal class RunnerRepository(context: Context, private val session: SavedSess
             cursor=if(page.isNull("nextCursor")) null else page.getString("nextCursor")
         } while(cursor!=null)
         val json=JSONObject().put("completed",assessment.getInt("completedRuns")).put("baseline",assessment.opt("baselinePaceSecondsPerKm")).put("week",week)
-            .put("month",month).put("goal",goal).put("missions",offers ?: org.json.JSONArray())
+            .put("month",month).put("goal",goal).put("goalProgress",goalResponse.optJSONObject("goalProgress")).put("missions",offers ?: org.json.JSONArray())
             .put("history",org.json.JSONArray(history))
         val result=decode(json)
         cache.edit().putString("dashboard",json.toString()).putLong("lastSyncMillis", System.currentTimeMillis()).apply()

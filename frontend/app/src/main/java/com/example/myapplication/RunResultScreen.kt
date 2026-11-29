@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun RunResultScreen(
     modifier: Modifier, run: JSONObject, data: RunnerData?, pending: Boolean,
-    error: String?, retry: () -> Unit, close: () -> Unit
+    error: String?, retry: () -> Unit, close: () -> Unit, startFreeRun: () -> Unit
 ) {
     val id = run.getString("clientRunId")
     val synced = data?.history?.find { it.optString("clientRunId") == id }
@@ -34,8 +34,8 @@ internal fun RunResultScreen(
         if (type == "assessment") {
             CardBox {
                 Label("초기 측정 결과", 16, true)
-                Label(if (meters < 3000) "3km 미만으로 종료해 기록만 저장했어요."
-                    else "3km 완주 조건을 충족했어요.")
+                Label(if (meters < com.example.myapplication.mission.MissionRules.ASSESSMENT_MIN_DISTANCE_METERS) "2km 미만으로 종료해 기록만 저장했어요."
+                    else "2km 완주 조건을 충족했어요.")
                 if (synced != null && data != null) {
                     Label("완료한 초기 측정  ${data.completed} / 3회")
                     data.baseline?.let { Label("기준 페이스  " + PaceCalculator.formatPace(it), 16, true) }
@@ -51,7 +51,16 @@ internal fun RunResultScreen(
         }
         Label(when { synced != null -> "서버 저장 완료"; pending -> "기기에 저장됨 · 서버 전송 대기"; else -> "기기에 저장됨 · 서버 결과 확인 중" },13,false,Muted)
         if (error != null && synced == null) { Label(error); TextButton(retry) { Text("다시 시도") } }
-        Action("확인", close)
+        val missionSuccess = synced?.optJSONObject("missionResult")?.optString("outcome") == "success"
+        if ((type == "mission" && missionSuccess) || (type == "assessment" && meters >= com.example.myapplication.mission.MissionRules.ASSESSMENT_MIN_DISTANCE_METERS)) {
+            if (data?.achievedGoalId != null && synced?.optJSONObject("missionResult")?.optBoolean("goalAchieved") == true) {
+                Action("새 러닝 목표 설정", close)
+            }
+            Action("자율 주행 이어 달리기", startFreeRun)
+            TextButton(close) { Text("확인") }
+        } else {
+            Action("확인", close)
+        }
     }
 }
 

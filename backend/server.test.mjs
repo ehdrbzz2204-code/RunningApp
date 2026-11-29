@@ -165,7 +165,7 @@ test("registered accounts keep distinct data and can revoke or expire their sess
     const other = { ...credentials, email: "other@example.test" };
     const post = (path, body) => request(path, null, "POST", body);
 
-    const invalidRegistration = await post("/auth/register", { ...credentials, password: "too short" });
+    const invalidRegistration = await post("/auth/register", { ...credentials, password: "1234" });
     assert.equal(invalidRegistration.status, 400);
     const registered = await post("/auth/register", credentials);
     assert.equal(registered.status, 201);

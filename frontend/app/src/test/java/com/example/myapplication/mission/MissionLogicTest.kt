@@ -20,7 +20,7 @@ class MissionLogicTest {
     private val oddDay = "2026-11-27"
 
     @Test fun `FR-01 초기 측정은 2km 이상 앞 3회, 거리 가중 평균 페이스`() {
-        val two = MissionLogic.summarizeAssessment(listOf(RunInput(3000, 1260), RunInput(1990, 800), RunInput(3100, 1300)))
+        val two = MissionLogic.summarizeAssessment(listOf(RunInput(2000, 840), RunInput(1999, 840), RunInput(3100, 1300)))
         assertEquals(2, two.completedRuns)
         assertEquals("in_progress", two.status)
 
