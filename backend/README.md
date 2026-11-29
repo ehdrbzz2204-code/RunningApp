@@ -145,7 +145,11 @@ node backend/server.mjs
 | 거리 | `{"type":"distance","targetDistanceMeters":5000}` | 미터 |
 | 페이스 | `{"type":"pace","targetPaceSecondsPerKm":390}` | 초/km, 값이 작을수록 빠름 |
 
-목표값은 양의 안전한 정수이며 요청에는 `type`과 해당 유형의 목표 필드만 포함합니다. 성공하면 `200`과 `{"goal":{"type":"distance","targetDistanceMeters":5000}}` 형식으로 응답합니다. 잘못된 목표나 JSON에는 `400 invalid_goal`을 반환합니다. 업로드 API와 같은 Bearer 인증을 사용하며, 인증 실패 시 `401 unauthorized`입니다. JSON 요청의 헤더와 최대 크기 조건은 업로드 API와 같습니다.
+목표값은 양의 안전한 정수이며 요청에는 `type`과 해당 유형의 목표 필드만 포함합니다. 성공하면 `200`과 `goal`, `goalProgress`를 반환합니다. 잘못된 목표나 JSON에는 `400 invalid_goal`을 반환합니다. 업로드 API와 같은 Bearer 인증을 사용하며, 인증 실패 시 `401 unauthorized`입니다. JSON 요청의 헤더와 최대 크기 조건은 업로드 API와 같습니다.
+
+목표가 있으면 GET과 PUT 모두 `goalProgress`를 반환합니다. `goalId`는 설정된 목표의 ID이고, `status`는 `active` 또는 `achieved`입니다. `achievedRunId`와 `achievedAt`에는 최초 달성 러닝 ID와 서버 저장 시각(UTC)이 들어갑니다. 달성 전에는 두 값이 `null`입니다. 같은 목표값을 다시 PUT하면 기존 ID와 상태가 유지됩니다. 목표값을 변경하면 새로운 ID를 발급합니다.
+
+`GET /goals/achievements`는 로그인한 사용자의 달성 이력을 `{ "items": [...] }`로 최신 저장순으로 반환합니다. 항목은 `goalId`, `goal`, `achievedRunId`, `achievedAt`을 포함하며 활성 목표를 변경해도 조회할 수 있습니다. 목표 ID를 저장하기 전에 완료한 미션의 달성 여부는 기존 러닝 이력에서 확인할 수 있습니다.
 
 ## 미션 로직 연동
 
@@ -158,6 +162,8 @@ node backend/server.mjs
 | `POST /runs` | `type: "mission"`, 시작 응답의 `mission.id`를 `missionId`로 지정, 기존 러닝 필드 | 처음 저장하면 `201`, 동일 기록 재전송은 `200`. |
 
 앱은 온라인에서 미션을 시작한 뒤 반환된 ID와 조건을 기기에 저장합니다. 달리는 동안 연결이 끊겨도 기록을 유지하고, 같은 계정으로 접속했을 때 같은 `clientRunId`와 `missionId`로 재전송합니다. 서버는 미션에 저장된 조건으로 판정하고 결과·러닝·훈련 상태를 한 트랜잭션에 반영합니다. 목표가 바뀐 뒤 이전 미션을 업로드하면 그 결과는 보존되지만 현재 훈련 상태는 갱신하지 않습니다.
+
+활성 목표가 달성되면 이후 추천에서 그 목표 도전은 제외되며 일반 러닝 미션은 계속 받을 수 있습니다. `ready` 응답의 `goalProgress`로 달성 상태를 확인할 수 있습니다. 달성 전에 발급받았지만 시작하지 않은 동일 목표 도전은 `409 goal_already_achieved`를 반환합니다. 이미 시작한 미션은 이후에도 결과를 저장할 수 있습니다.
 
 미션 ID가 없거나 다른 계정의 것이면 `404 mission_not_found`, 시작 전이면 `409 mission_not_started`, 완료한 미션에 새 기록을 올리면 `409 mission_already_completed`입니다. 동일 업로드 재전송은 예외로 기존 결과를 반환합니다.
 
