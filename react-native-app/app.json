@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "우연 러닝",
+    "slug": "running-app-mobile",
+    "android": {
+      "package": "com.wooyeon.running.mobile"
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "isAndroidForegroundServiceEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "expo-secure-store"
+    ]
+  }
+}
