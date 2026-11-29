@@ -350,7 +350,7 @@ object MissionLogic {
         if (!assessment.completed) {
             val remaining = assessment.requiredRuns - assessment.completedRuns
             return Recommendation.Locked(assessment.completedRuns, assessment.requiredRuns, remaining,
-                "${formatKm(MissionRules.ASSESSMENT_MIN_DISTANCE_METERS)} 자유 주행을 ${remaining}번 더 완료하면 맞춤 미션이 열려요.")
+                "초기 체력 측정을 ${remaining}번 더 완료하면 맞춤 미션을 받을 수 있어요.")
         }
         val fitness = fitnessLevel(assessment.baselinePaceSecondsPerKm!!)
         if (goal == null) return Recommendation.NeedsGoal(fitness, "러닝 목표를 설정하면 맞춤 미션을 받을 수 있어요.")

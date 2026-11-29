@@ -104,10 +104,11 @@ test("assessment counts the first three qualifying runs once and uses distance-w
       baselinePaceSecondsPerKm: null,
     });
     assert.equal((await request("/assessment", "invalid")).status, 401);
-    assert.equal((await upload(token, { ...run, clientRunId: "short", distanceMeters: 2999 })).status, 201);
+    assert.equal((await upload(token, { ...run, clientRunId: "short", distanceMeters: 1999 })).status, 201);
     assert.equal((await upload(token, { ...run, clientRunId: "free", type: "free" })).status, 201);
-    assert.equal((await upload(token)).status, 201);
-    assert.equal((await upload(token)).status, 200);
+    const qualifying = { ...run, distanceMeters: 2000, movingSeconds: 840 };
+    assert.equal((await upload(token, qualifying)).status, 201);
+    assert.equal((await upload(token, qualifying)).status, 200);
     assert.equal((await upload(otherToken)).status, 201);
     assert.equal((await assessment()).completedRuns, 1);
 
@@ -227,7 +228,9 @@ test("mission results use the original conditions and apply only once after retr
     const recommend = () => request("/missions/recommend", token, "POST", { date });
     assert.equal((await (await recommend()).json()).status, "locked");
     for (let i = 0; i < 3; i++) {
-      assert.equal((await upload(token, { ...run, clientRunId: `assessment-${i}` })).status, 201);
+      assert.equal((await upload(token, {
+        ...run, clientRunId: `assessment-${i}`, distanceMeters: 2000, movingSeconds: 840,
+      })).status, 201);
     }
     assert.equal((await (await recommend()).json()).status, "needs_goal");
     const goal = { type: "distance", targetDistanceMeters: 5000 };

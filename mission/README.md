@@ -138,8 +138,8 @@ reply(response, 200, body);
 - `GET /assessment` 응답에도 같은 필드가 나가므로 백엔드 API 명세에 추가합니다.
 - 프런트 측정 안내에 "2km 이상, 원하는 만큼 달려도 돼요. 길게 달린 만큼 미션이 그 거리에서 시작해요." 같은 문구를 넣으면 실력 있는 사용자가 더 높게 시작합니다.
 
-**2. 초기 측정 2km (백엔드·프런트)**
-- 백엔드 `backend/runner-profile.mjs`의 `minimumDistanceMeters: 3000` → `2000`
+**2. 초기 측정 2km (프런트·문서)**
+- 백엔드 `minimumDistanceMeters: 2000`과 백엔드·루트 README는 PR #22에서 반영됐습니다. 미션 로직의 잠김 문구도 PR #22와 같은 "초기 체력 측정을 N번 더 완료하면…"을 씁니다.
 - 프런트 화면 문구 "3km 자유 주행 시작", "첫 3km부터 시작해 볼까요?", "3km 자유 주행을 세 번 마치면…" 등을 2km로 변경. 자유 주행 제목 문자열(`"3km 자유 주행"`)은 시작 버튼, `TrackingService`, `RunTrackingModels` 기본값에서 함께 바꿉니다.
 - 프런트 `RunResultScreen.kt`의 `meters < 3000` 판정과 "3km 미만으로 종료…", "3km 완주 조건…" 문구
 - 요구사항 명세서 FR-01, UC-02와 화면 설계서 S-01의 3km 표기
