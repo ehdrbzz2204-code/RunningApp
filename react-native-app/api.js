@@ -18,7 +18,11 @@ export async function request(
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json();
-  if (!response.ok) throw Error(data.error || "서버 연결을 확인해 주세요.");
+  if (!response.ok) {
+    const message = data.error === "mission_already_completed"
+      ? "이미 결과가 저장된 미션이에요." : data.error || "서버 연결을 확인해 주세요.";
+    throw Object.assign(new Error(message), { code: data.error, status: response.status });
+  }
   return data;
 }
 export const read = async (key, fallback) =>
@@ -33,7 +37,13 @@ export async function dashboard(session) {
   const queueKey = "queue:" + id;
   let queue = await read(queueKey, []);
   while (queue.length) {
-    await request("/runs", t, queue[0]);
+    try {
+      await request("/runs", t, queue[0]);
+    } catch (error) {
+      if (error.status !== 409 || error.code !== "mission_already_completed") throw error;
+      // Keep the local attempt without retrying a mission the server has closed.
+      await write("closed-attempt:" + id + ":" + queue[0].clientRunId, queue[0]);
+    }
     queue = queue.slice(1);
     await write(queueKey, queue);
   }
@@ -53,10 +63,11 @@ export async function dashboard(session) {
     history.push(...page.items);
     cursor = page.nextCursor;
   } while (cursor);
+  const closedIds = new Set(history.map(r => r.missionId || r.missionResult?.missionId).filter(Boolean));
   const result = {
     assessment,
     ...goal,
-    missions: offers.missions || [],
+    missions: (offers.missions || []).filter(m => !closedIds.has(m.id)),
     history,
     sync: Date.now(),
   };

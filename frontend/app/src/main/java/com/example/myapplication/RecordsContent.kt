@@ -1,5 +1,7 @@
 package com.example.myapplication
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -75,18 +77,29 @@ internal fun RecordsContent(data: RunnerData) {
         Label(String.format(Locale.ROOT,"%.2f km",totals.meters/1000.0),30,true,Color.White)
         Label("러닝 ${visible.size}회   ·   평균 "+PaceCalculator.formatPace(totals.pace),14,false,Lime)
     }
-    val labels = if(monthly) buckets.indices.map { "${it*7+1}일" } else "월화수목금토일".map { it.toString() }
-    if(visible.isNotEmpty()) {
+    var selectedDay by rememberSaveable(monthly, start.timeInMillis) { mutableStateOf<Int?>(null) }
+    val days = remember(visible, start.timeInMillis) {
+        visible.groupBy { (_, time) -> ((time!!.time - start.timeInMillis) / 86400000L).toInt() + 1 }
+    }
+    if (monthly) {
+        MonthCalendar(start, days.mapValues { it.value.size }, selectedDay) { day ->
+            selectedDay = day.takeUnless { it == selectedDay }
+        }
+    }
+    val labels = "월화수목금토일".map { it.toString() }
+    if(!monthly && visible.isNotEmpty()) {
         Chart("거리 (km)",buckets.map { it.meters/1000.0 },labels){String.format(Locale.ROOT,"%.2f",it)}
         Chart("평균 페이스 (분/km)",buckets.map { it.pace?.toDouble() },labels){
             String.format(Locale.ROOT,"%d:%02d",it.toInt()/60,it.toInt()%60)
         }
     }
-    HomeHeading("최근 활동","러닝 기록")
+    val listed = selectedDay?.let { days[it].orEmpty() } ?: visible
+    HomeHeading(selectedDay?.let { "${start.get(Calendar.MONTH) + 1}월 ${it}일" } ?: "최근 활동", "러닝 기록")
+    if (selectedDay != null) TextButton({ selectedDay = null }) { Text("이달 전체 보기") }
     val shortDate = remember { dateFormat("M월 d일 HH:mm") }
     fun show(run:JSONObject) { detail=run.getString("clientRunId") }
-    if(visible.isEmpty()) Label("이 기간에 완료한 러닝이 없어요.",14,false,Muted)
-    visible.forEach { (run,t) -> RecordRow(run,shortDate.format(t!!)){show(run)} }
+    if(listed.isEmpty()) Label(if (selectedDay == null) "이 기간에 완료한 러닝이 없어요." else "이날은 러닝 기록이 없어요.",14,false,Muted)
+    listed.forEach { (run,t) -> RecordRow(run,shortDate.format(t!!)){show(run)} }
     val undated=runs.filter { it.second==null }
     if(undated.isNotEmpty()) {
         var expanded by rememberSaveable { mutableStateOf(false) }
@@ -128,6 +141,49 @@ internal fun RecordsContent(data: RunnerData) {
                         if(value!=null && value>0) Spacer(Modifier.width(10.dp).height((value/max*52).dp).background(Lime,RoundedCornerShape(5.dp)))
                     }
                     Label(labels[i],11,false,Muted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthCalendar(month: Calendar, counts: Map<Int, Int>, selected: Int?, select: (Int) -> Unit) {
+    val firstColumn = (month.get(Calendar.DAY_OF_WEEK) + 5) % 7
+    val lastDay = month.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val today = Calendar.getInstance(korea)
+    val currentMonth = today.get(Calendar.YEAR) == month.get(Calendar.YEAR) &&
+        today.get(Calendar.MONTH) == month.get(Calendar.MONTH)
+    CardBox {
+        Row(Modifier.fillMaxWidth()) {
+            "월화수목금토일".forEach { label ->
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Label(label.toString(), 12, false, Muted) }
+            }
+        }
+        repeat((firstColumn + lastDay + 6) / 7) { week ->
+            Row(Modifier.fillMaxWidth()) {
+                repeat(7) { column ->
+                    val day = week * 7 + column - firstColumn + 1
+                    if (day !in 1..lastDay) {
+                        Spacer(Modifier.weight(1f))
+                    } else {
+                        val count = counts[day] ?: 0
+                        val isToday = currentMonth && today.get(Calendar.DAY_OF_MONTH) == day
+                        Box(Modifier.weight(1f).height(48.dp).clickable { select(day) }
+                            .semantics { contentDescription = "${month.get(Calendar.MONTH) + 1}월 ${day}일, 러닝 ${count}회" },
+                            contentAlignment = Alignment.Center) {
+                            val fill = when {
+                                selected == day -> Ink
+                                count > 0 -> Lime
+                                else -> Color.Transparent
+                            }
+                            Box(Modifier.size(32.dp).background(fill, CircleShape)
+                                .then(if (isToday) Modifier.border(1.dp, Ink, CircleShape) else Modifier),
+                                contentAlignment = Alignment.Center) {
+                                Label(day.toString(), 14, count > 0 || selected == day, if (selected == day) Color.White else Ink)
+                            }
+                        }
+                    }
                 }
             }
         }

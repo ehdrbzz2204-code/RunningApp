@@ -1,19 +1,19 @@
 import React, { useEffect, useRef } from "react";
 import { View, Pressable } from "react-native";
 import { WebView } from "react-native-webview";
-import { T, Card, Bar, lime, paper } from "./ui";
+import { Icon, T, Card, Bar, lime, paper } from "./ui";
 import { km, clock, pace } from "./api";
 import { elapsed } from "./tracking";
 const html =
   '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>html,body,#map{height:100%;margin:0}</style><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>const map=L.map("map",{zoomControl:false}).setView([37.5665,126.978],15);L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap contributors"}).addTo(map);let first=true,layer=L.layerGroup().addTo(map),position;window.paint=function(lines){layer.clearLayers();for(const line of lines){if(!line.length)continue;L.polyline(line,{color:"#759d05",weight:5}).addTo(layer);position=line[line.length-1]}if(position){L.circleMarker(position,{radius:6,color:"white",fillColor:"#669817",fillOpacity:1}).addTo(layer);if(first){map.setView(position,17);first=false}}};window.centerRun=function(){if(position)map.panTo(position)};window.ReactNativeWebView.postMessage("ready")</script>';
-function RoundControl({label, mark, onPress, color = "white"}) {
+function RoundControl({label, icon, onPress, color = "white"}) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
       style={({pressed}) => ({
         width: 48, height: 48, borderRadius: 24, backgroundColor: color,
         alignItems: "center", justifyContent: "center", opacity: pressed ? 0.75 : 1,
       })}>
-      <T size={22}>{mark}</T>
+      <Icon name={icon} size={19}/>
     </Pressable>
   );
 }
@@ -50,12 +50,12 @@ export default function Running({ run, pause, stop, finish }) {
             alignItems: "center",
           }}
         >
-          <RoundControl label="러닝 종료" mark="×" onPress={finish} />
+          <RoundControl label="러닝 종료" icon="close" onPress={finish} />
           <T bold>
             {run.mission?.title ||
               (run.type === "assessment" ? "2km 체력 측정" : "자율 주행")}
           </T>
-          <RoundControl label="내 위치로 이동" mark="◎"
+          <RoundControl label="내 위치로 이동" icon="mission"
             onPress={() =>
               map.current?.injectJavaScript("window.centerRun?.();true;")
             }
@@ -87,7 +87,7 @@ export default function Running({ run, pause, stop, finish }) {
           }}
         >
           <View style={{ position: "absolute", left: "16%" }}>
-            <RoundControl label={run.type === "mission" ? "미션 중단" : "러닝 종료"} mark="□" color="#ecefeb" onPress={stop} />
+            <RoundControl label={run.type === "mission" ? "미션 중단" : "러닝 종료"} icon="stop" color="#ecefeb" onPress={stop} />
           </View>
           <Pressable
             accessibilityLabel={run.since ? "일시정지" : "계속 달리기"}
@@ -101,7 +101,7 @@ export default function Running({ run, pause, stop, finish }) {
               justifyContent: "center",
             }}
           >
-            <T size={24}>{run.since ? "Ⅱ" : "▷"}</T>
+            <Icon name={run.since ? "pause" : "play"} size={24}/>
           </Pressable>
         </View>
       </Card>

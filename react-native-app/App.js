@@ -1,4 +1,4 @@
-import {Heading,Metrics,Tile} from "./ui";
+import {Heading,Metrics,Tile,Icon} from "./ui";
 import React, { useState, useEffect, useRef } from "react";
 import { View, ScrollView, Pressable, StatusBar, Alert } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -31,7 +31,7 @@ import Running from "./Running";
 import Records, { stats, weekStart } from "./Records";
 import { currentRun, startRun, pauseRun } from "./tracking";
 const tabs = ["홈", "미션", "기록", "마이"];
-const icons = ["⌂", "◎", "▥", "○"];
+const icons = ["home", "mission", "records", "profile"];
 const empty = { history: [], missions: [], assessment: { completedRuns: 0 } };
 function Screen() {
   const [session, login] = useState(null),
@@ -73,6 +73,13 @@ function Screen() {
     syncing.current = true;
     try {
       const d = await dashboard(s);
+      const local = await currentRun();
+      if (local?.userId === s.user.id && local.suspended && local.mission?.id &&
+          d.history.some(r => (r.missionId || r.missionResult?.missionId) === local.mission.id)) {
+        await write("closed-attempt:" + s.user.id + ":" + local.id, local);
+        await write("active-run", null);
+        track(null);
+      }
       load(d);
       err("");
     } catch (e) {
@@ -253,7 +260,7 @@ function Screen() {
     <Pressable disabled={count < 3} onPress={goals}>
       <Card color={ink}>
         <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
-          <Tile symbol={count<3?'◇':'◎'}/><View style={{flex:1,gap:2}}>
+          <Tile icon={count<3?'lock':'target'}/><View style={{flex:1,gap:2}}>
             <T size={10} color="#cbd1cd">나의 러닝 목표</T>
             <T color="white" size={16} bold>{count<3?'초기 체력 측정 후 설정':goalText(d.goal)}</T>
             <T size={11} bold color={lime}>{count<3?count+'/3회 완료':'거리 또는 페이스 목표'}</T>
@@ -398,7 +405,7 @@ function Screen() {
                 <T size={12} color={muted}>{['러닝을 시작해요','내 페이스에 꼭 맞는','조금씩, 분명하게','내 러닝을 한눈에'][tabs.indexOf(tab)]}</T>
                 <T size={25} bold>{[session.name+'님, 오늘도 가볍게','러닝 미션','나의 성장 기록','마이 페이지'][tabs.indexOf(tab)]}</T>
               </View>
-              <Pressable accessibilityLabel="알림" onPress={()=>show('알림')} style={{width:42,height:42,borderRadius:21,backgroundColor:'white',alignItems:'center',justifyContent:'center'}}><T size={20}>♧</T></Pressable>
+              <Pressable accessibilityLabel="알림" onPress={()=>show('알림')} style={{width:42,height:42,borderRadius:21,backgroundColor:'white',alignItems:'center',justifyContent:'center'}}><Icon name="bell"/></Pressable>
             </View>
             {error && (
               <Card>
@@ -516,7 +523,7 @@ function Screen() {
                     ))}
                     {mission && (
                       <Card color={mist}>
-                        <View style={{alignSelf:"center",width:96,height:96,borderRadius:48,borderWidth:1,borderStyle:"dashed",borderColor:muted,alignItems:"center",justifyContent:"center"}}><Tile symbol="◎"/></View>
+                        <View style={{alignSelf:"center",width:96,height:96,borderRadius:48,borderWidth:1,borderStyle:"dashed",borderColor:muted,alignItems:"center",justifyContent:"center"}}><Tile icon="target"/></View>
                         <T size={11} bold style={{textAlign:"center"}}>오늘의 미션</T>
                         <T bold size={22}>
                           {mission.title}
@@ -540,7 +547,7 @@ function Screen() {
               />
             ) : (
               <>
-                <View style={{flexDirection:"row",gap:12,alignItems:"center"}}><Tile symbol="○"/><View><T size={19} bold>{session.name}</T><T size={11} color={muted}>{session.user.email}</T></View></View>
+                <View style={{flexDirection:"row",gap:12,alignItems:"center"}}><Tile icon="profile"/><View><T size={19} bold>{session.name}</T><T size={11} color={muted}>{session.user.email}</T></View></View>
                 {goalCard}
                 <Metrics items={[[d.history.length+"회","총 러닝"],[km(stats(d.history).m),"누적 km"],[pace(stats(d.history).m,stats(d.history).s),"평균 페이스"]]}/>
                 {[
@@ -566,7 +573,7 @@ function Screen() {
                   paddingBottom: 8, gap: 4,
                 }}
               >
-                <View style={{width:26,height:3,marginBottom:4,backgroundColor:tab===x?lime:"transparent"}}/><T size={21}>{icons[i]}</T>
+                <View style={{width:26,height:3,marginBottom:4,backgroundColor:tab===x?lime:"transparent"}}/><Icon name={icons[i]} color={tab===x?ink:muted}/>
                 <T size={11} bold={tab===x} color={tab===x?ink:muted}>{x}</T>
               </Pressable>
             ))}

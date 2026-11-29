@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.*
                 Action("러닝 목표 설정", setGoal)
             } else {
                 HomeHeading("오늘의 맞춤 미션", "오늘은 어떻게 달려볼까요?")
-                Label("현재 목표 · " + goalSummary(goal), 13)
                 Action("미션 선택하기", missions)
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Label("오늘 컨디션에 맞는 미션을 골라보세요.", 12)
@@ -79,10 +78,8 @@ import androidx.compose.ui.unit.*
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){Label("걷거나 쉬어도 괜찮아요. 나의 페이스 그대로 기록해요.",11)}
         }
     }
-    data.goal?.takeIf { data.completed < 3 }?.let { goal ->
-        CardBox {
-            HomeHeading("현재 러닝 목표", goalSummary(goal))
-        }
+    if (data.completed >= 3 && data.goal != null) {
+        RunningGoalCard(data, setGoal)
     }
     Spacer(Modifier.height(1.dp))
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.SpaceBetween){

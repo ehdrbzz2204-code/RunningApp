@@ -3,6 +3,7 @@ import {
   View,
   Text,
   Pressable,
+  Image,
   TextInput,
   Modal,
   ScrollView,
@@ -147,6 +148,22 @@ export function Heading({label,title,action,onPress}){
 export function Metrics({items}){
   return <View style={{flexDirection:'row',alignItems:'center'}}>{items.map(([value,label],i)=><View key={label} style={{flex:1,alignItems:'center',borderLeftWidth:i?1:0,borderColor:mist,gap:4}}><T size={17} bold>{value}</T><T size={11} color={muted}>{label}</T></View>)}</View>;
 }
-export function Tile({symbol}){
-  return <View style={{width:42,height:42,borderRadius:13,backgroundColor:lime,alignItems:'center',justifyContent:'center'}}><T size={23} bold>{symbol}</T></View>
+export function Tile({icon}){
+  return <View style={{width:42,height:42,borderRadius:13,backgroundColor:lime,alignItems:'center',justifyContent:'center'}}><Icon name={icon}/></View>
+}
+const icons = {
+  bell: require('./assets/icons/bell.png'),
+  close: require('./assets/icons/close.png'),
+  home: require('./assets/icons/home.png'),
+  lock: require('./assets/icons/lock.png'),
+  mission: require('./assets/icons/mission.png'),
+  pause: require('./assets/icons/pause.png'),
+  play: require('./assets/icons/play.png'),
+  profile: require('./assets/icons/profile.png'),
+  records: require('./assets/icons/records.png'),
+  stop: require('./assets/icons/stop.png'),
+  target: require('./assets/icons/target.png'),
+};
+export function Icon({name, size = 22, color = ink}) {
+  return <Image accessible={false} source={icons[name]} style={{width:size, height:size, tintColor:color}}/>;
 }

@@ -92,22 +92,7 @@ internal fun MissionContent(recommendation: DashboardMission?, start: (String)->
         Column(Modifier.weight(1f)){Label(name ?: "러너",19);Label(email ?: "첫 러닝을 기다리고 있어요",11,false,Muted)}
         Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).clickable{open("편집")},contentAlignment=Alignment.Center){Pill("편집")}
     }
-    val goalUnlocked = data.completed >= 3
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(Ink).clickable(enabled = goalUnlocked){open("나의 러닝 목표")}.padding(16.dp),
-        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        DashboardTile(if (goalUnlocked) "goal" else "lock", Lime, Ink)
-        Column(Modifier.weight(1f)) {
-            Label("나의 러닝 목표", 10, false, Color.LightGray)
-            if (goalUnlocked) {
-                Label(data.goal?.let(::goalSummary) ?: "목표 미설정", 16, true, Color.White)
-                Label("거리 또는 페이스 목표", 11, true, Lime)
-            } else {
-                Label("초기 체력 측정 후 설정", 16, true, Color.White)
-                Label("현재 ${data.completed}/3회 완료", 11, true, Lime)
-            }
-        }
-        if (goalUnlocked) Label("›", 19, false, Color.White)
-    }
+    RunningGoalCard(data) { open("나의 러닝 목표") }
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
         val meters=data.history.sumOf { it.getLong("distanceMeters") }; val seconds=data.history.sumOf { it.getLong("movingSeconds") }; listOf(data.history.size.toString() to "총 러닝",String.format(java.util.Locale.ROOT,"%.2f",meters/1000.0) to "누적 km",PaceCalculator.formatPace(if(meters>0)(seconds*1000/meters).toInt() else null) to "평균 페이스").forEachIndexed{i,(value,name)->
             if(i>0)Spacer(Modifier.width(1.dp).height(35.dp).background(Line))
@@ -134,3 +119,23 @@ internal fun MissionContent(recommendation: DashboardMission?, start: (String)->
 
 
 
+
+@Composable
+internal fun RunningGoalCard(data: RunnerData, onClick: () -> Unit) {
+    val goalUnlocked = data.completed >= 3
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(Ink).clickable(enabled = goalUnlocked, onClick = onClick).padding(16.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        DashboardTile(if (goalUnlocked) "goal" else "lock", Lime, Ink)
+        Column(Modifier.weight(1f)) {
+            Label("나의 러닝 목표", 10, false, Color.LightGray)
+            if (goalUnlocked) {
+                Label(data.goal?.let(::goalSummary) ?: "목표 미설정", 16, true, Color.White)
+                Label("거리 또는 페이스 목표", 11, true, Lime)
+            } else {
+                Label("초기 체력 측정 후 설정", 16, true, Color.White)
+                Label("현재 ${data.completed}/3회 완료", 11, true, Lime)
+            }
+        }
+        if (goalUnlocked) Label("›", 19, false, Color.White)
+    }
+}
