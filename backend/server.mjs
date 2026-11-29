@@ -198,11 +198,13 @@ const routes = new Map([
     reply(response, 200, summarizeAssessment(runs));
   }],
   ["GET /goals/active", (_request, response, userId) => {
-    reply(response, 200, { goal: storage.getActiveGoal(userId) });
+    reply(response, 200, storage.getActiveGoal(userId));
+  }],
+  ["GET /goals/achievements", (_request, response, userId) => {
+    reply(response, 200, { items: storage.listGoalAchievements(userId) });
   }],
   ["PUT /goals/active", withJsonBody(normalizeGoal, "invalid_goal", (response, userId, goal) => {
-    storage.putActiveGoal(userId, goal);
-    reply(response, 200, { goal });
+    reply(response, 200, storage.putActiveGoal(userId, goal));
   })],
 ]);
 
