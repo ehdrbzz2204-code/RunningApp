@@ -25,7 +25,7 @@ object MissionRules {
     const val PACE_GOAL_REFERENCE_METERS = 5000
     /** 실시간 판정에서 처음 200m는 GPS 오차로 페이스를 판단하지 않음 */
     const val PACE_WARMUP_METERS = 200.0
-    const val ASSESSMENT_MIN_DISTANCE_METERS = 3000
+    const val ASSESSMENT_MIN_DISTANCE_METERS = 2000
     const val ASSESSMENT_REQUIRED_RUNS = 3
 }
 
@@ -171,7 +171,7 @@ object MissionLogic {
 
     /**
      * 기기에 저장된 초기 측정 기록으로 진행률을 계산합니다 (오프라인 표시용).
-     * 백엔드 summarizeAssessment 와 같은 규칙: 3km 이상 기록의 앞 3회, 총 시간 ÷ 총 거리.
+     * 백엔드 summarizeAssessment 와 같은 규칙: 2km 이상 기록의 앞 3회, 총 시간 ÷ 총 거리.
      * runs 는 저장 순서(오래된 것부터)로 넘깁니다.
      */
     fun summarizeAssessment(runs: List<RunInput>): Assessment {
@@ -308,7 +308,7 @@ object MissionLogic {
         if (!assessment.completed) {
             val remaining = assessment.requiredRuns - assessment.completedRuns
             return Recommendation.Locked(assessment.completedRuns, assessment.requiredRuns, remaining,
-                "3km 자유 주행을 ${remaining}번 더 완료하면 맞춤 미션이 열려요.")
+                "2km 자유 주행을 ${remaining}번 더 완료하면 맞춤 미션이 열려요.")
         }
         val fitness = fitnessLevel(assessment.baselinePaceSecondsPerKm!!)
         if (goal == null) return Recommendation.NeedsGoal(fitness, "러닝 목표를 설정하면 맞춤 미션을 받을 수 있어요.")

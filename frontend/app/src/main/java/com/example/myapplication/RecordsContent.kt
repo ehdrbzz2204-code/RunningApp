@@ -94,7 +94,7 @@ internal fun RecordsContent(data: RunnerData) {
         if(expanded) undated.forEach { (run,_) -> RecordRow(run,"날짜 미기록"){show(run)} }
     }
     runs.firstOrNull { it.first.getString("clientRunId")==detail }?.let { (run,t) ->
-        AlertDialog(onDismissRequest={detail=null}, title={Text("러닝 기록 상세")}, text={
+        RunnerDialog(onDismissRequest={detail=null}, title={Text("러닝 기록 상세")}, text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Label(t?.let(shortDate::format) ?: "날짜 미기록")
                 Label(when(run.optString("type")){"mission"->"미션 주행";"assessment"->"초기 체력 측정";else->"자유 주행"},16,true)
@@ -104,7 +104,7 @@ internal fun RecordsContent(data: RunnerData) {
                 Label("평균 페이스 "+PaceCalculator.formatPace(run.optInt("averagePaceSecondsPerKm")))
                 run.optJSONObject("missionResult")?.let { MissionFeedback(it) }
             }
-        },confirmButton={TextButton({detail=null}){Text("닫기")}})
+        },confirmButton={DialogAction({detail=null}){Text("닫기")}})
     }
 }
 

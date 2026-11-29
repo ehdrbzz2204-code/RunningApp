@@ -12,7 +12,7 @@ export function normalizeCredentials(input) {
   const email = input.email.trim().toLowerCase();
   const password = input.password;
   if (email.length > 254 || !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(email) ||
-      !password.isWellFormed() || password.length === 0 || [...password].length > 128) {
+      !password.isWellFormed() || password.length === 0) {
     return null;
   }
   return { email, password };
@@ -20,7 +20,7 @@ export function normalizeCredentials(input) {
 
 export function normalizeRegistration(input) {
   const credentials = normalizeCredentials(input);
-  return credentials && [...credentials.password].length >= 15 ? credentials : null;
+  return credentials && [...credentials.password].length >= 5 ? credentials : null;
 }
 
 function tokenHash(token) {

@@ -1,5 +1,5 @@
 export const assessmentRequirements = Object.freeze({
-  minimumDistanceMeters: 3000,
+  minimumDistanceMeters: 2000,
   requiredRuns: 3,
 });
 

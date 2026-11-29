@@ -18,8 +18,10 @@ internal data class TrackPoint(
 )
 
 internal data class RunTrackingState(
+    val previousMeters: Double = 0.0,
+    val previousElapsedMs: Long = 0,
     val clientRunId: String = UUID.randomUUID().toString(),
-    val title: String = "3km 자유 주행",
+    val title: String = "2km 자유 주행",
     val isActive: Boolean = false,
     val isPaused: Boolean = false,
     val elapsedMs: Long = 0L,

@@ -1,6 +1,10 @@
 package com.example.myapplication
 
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,9 +44,9 @@ internal fun GoalDialog(goal: JSONObject?, close: () -> Unit, save: suspend (Boo
         }
     }
     if (confirming) {
-        AlertDialog(onDismissRequest = { if (!busy) confirming = false },
+        RunnerDialog(onDismissRequest = { if (!busy) confirming = false },
             title = { Text("목표 변경사항을 저장할까요?") },
-            confirmButton = { TextButton(submit, enabled = number != null && !busy) { Text("저장") } },
+            confirmButton = { DialogAction(submit, enabled = number != null && !busy) { Text("저장") } },
             dismissButton = {
                 Column {
                     TextButton({ confirming = false }, enabled = !busy) { Text("계속 작성") }
@@ -50,13 +54,20 @@ internal fun GoalDialog(goal: JSONObject?, close: () -> Unit, save: suspend (Boo
                 }
             })
     } else {
-        AlertDialog(onDismissRequest = dismiss, title = { Text("나의 러닝 목표") }, text = {
-            Column {
-                TextButton({
-                    distance = !distance
-                    value = if (distance == initialDistance) initialValue else ""
-                    error = null
-                }, enabled = !busy) { Text(if (distance) "거리 목표 · 페이스로 변경" else "페이스 목표 · 거리로 변경") }
+        RunnerDialog(onDismissRequest = dismiss, title = { Text("나의 러닝 목표") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(true to "거리 목표", false to "페이스 목표").forEach { (isDistance, label) ->
+                        FilterChip(selected = distance == isDistance, enabled = !busy, onClick = {
+                            if (distance != isDistance) {
+                                distance = isDistance
+                                value = if (distance == initialDistance) initialValue else ""
+                                error = null
+                            }
+                        }, label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Lime))
+                    }
+                }
                 OutlinedTextField(value, { value = it; error = null }, enabled = !busy, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     label = { Text(if (distance) "목표 거리 (m)" else "목표 페이스 (초/km)") },
@@ -64,7 +75,7 @@ internal fun GoalDialog(goal: JSONObject?, close: () -> Unit, save: suspend (Boo
                     isError = value.isNotEmpty() && number == null)
                 error?.let { Text(it) }
             }
-        }, confirmButton = { TextButton(submit, enabled = number != null && !busy) { Text("저장") } },
+        }, confirmButton = { DialogAction(submit, enabled = number != null && !busy) { Text("저장") } },
             dismissButton = { TextButton(dismiss, enabled = !busy) { Text("닫기") } })
     }
 }

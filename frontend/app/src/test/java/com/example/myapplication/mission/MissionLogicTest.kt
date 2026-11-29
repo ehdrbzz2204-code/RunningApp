@@ -11,16 +11,16 @@ import kotlin.math.roundToInt
 
 class MissionLogicTest {
 
-    /** 3km 를 pace 로 3번 달린 초기 측정 결과 (백엔드 GET /assessment 와 같은 모양) */
-    private fun assessed(pace: Int) = MissionLogic.summarizeAssessment(List(3) { RunInput(3000, pace * 3) })
+    /** 2km 를 pace 로 3번 달린 초기 측정 결과 (백엔드 GET /assessment 와 같은 모양) */
+    private fun assessed(pace: Int) = MissionLogic.summarizeAssessment(List(3) { RunInput(2000, pace * 2) })
     private fun run(distance: Double, pace: Int) = RunInput(distance.roundToInt(), (distance / 1000 * pace).roundToInt())
     private fun ready(r: Recommendation) = r as Recommendation.Ready
 
     private val evenDay = "2026-11-26"
     private val oddDay = "2026-11-27"
 
-    @Test fun `FR-01 초기 측정은 3km 이상 앞 3회, 거리 가중 평균 페이스`() {
-        val two = MissionLogic.summarizeAssessment(listOf(RunInput(3000, 1260), RunInput(2990, 1200), RunInput(3100, 1300)))
+    @Test fun `FR-01 초기 측정은 2km 이상 앞 3회, 거리 가중 평균 페이스`() {
+        val two = MissionLogic.summarizeAssessment(listOf(RunInput(2000, 840), RunInput(1999, 840), RunInput(3100, 1300)))
         assertEquals(2, two.completedRuns)
         assertEquals("in_progress", two.status)
 

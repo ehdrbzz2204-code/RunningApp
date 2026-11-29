@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { adjustStateForGoal, applyMissionResult, evaluateMission, recommendMissions } from "../mission/mission-logic.mjs";
+import { adjustStateForGoal, applyMissionResult, evaluateMission, missionTypes, recommendMissions } from "../mission/mission-logic.mjs";
 import { assessmentRequirements, summarizeAssessment } from "./runner-profile.mjs";
 
 export function createMissionService(db, storage) {
@@ -21,14 +21,19 @@ export function createMissionService(db, storage) {
       payload TEXT NOT NULL
     ) STRICT;
   `);
+  transaction(() => {
+    if (!db.prepare("PRAGMA table_info(mission_attempts)").all().some(({ name }) => name === "goal_id")) {
+      db.exec("ALTER TABLE mission_attempts ADD COLUMN goal_id TEXT");
+    }
+  });
   const findTraining = db.prepare("SELECT payload FROM mission_training WHERE user_id = ?");
   const putTraining = db.prepare(`
     INSERT INTO mission_training (user_id, payload) VALUES (?, ?)
     ON CONFLICT (user_id) DO UPDATE SET payload = excluded.payload
   `);
   const offer = db.prepare(`
-    INSERT INTO mission_attempts (id, user_id, recommendation_key, mission, goal, initial_state)
-    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, recommendation_key) DO NOTHING
+    INSERT INTO mission_attempts (id, user_id, recommendation_key, mission, goal, initial_state, goal_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, recommendation_key) DO NOTHING
   `);
   const findOffer = db.prepare("SELECT mission FROM mission_attempts WHERE user_id = ? AND recommendation_key = ?");
   const findAttempt = db.prepare("SELECT * FROM mission_attempts WHERE user_id = ? AND id = ?");
@@ -55,7 +60,7 @@ export function createMissionService(db, storage) {
     recommend(userId, date) {
       return transaction(() => {
         const assessment = summarizeAssessment(storage.getAssessmentRuns(userId, assessmentRequirements));
-        const goal = storage.getActiveGoal(userId);
+        const { goal, goalProgress } = storage.getActiveGoal(userId);
         const training = findTraining.get(userId);
         const recommendation = recommendMissions({
           assessment, goal, date, trainingState: training ? JSON.parse(training.payload) : null,
@@ -64,11 +69,14 @@ export function createMissionService(db, storage) {
         const { trainingState, missions, ...summary } = recommendation;
         return {
           ...summary,
-          missions: missions.map((mission) => {
-            const key = JSON.stringify([goal, mission]);
+          goalProgress,
+          missions: missions.filter((mission) =>
+            goalProgress.status !== "achieved" || mission.type !== missionTypes.goalChallenge
+          ).map((mission) => {
+            const key = JSON.stringify([goalProgress.goalId, mission]);
             const id = randomUUID();
             offer.run(id, userId, key, JSON.stringify({ ...mission, id }),
-              JSON.stringify(goal), JSON.stringify(trainingState));
+              JSON.stringify(goal), JSON.stringify(trainingState), goalProgress.goalId);
             return JSON.parse(findOffer.get(userId, key).mission);
           }),
         };
@@ -79,8 +87,13 @@ export function createMissionService(db, storage) {
         const attempt = findAttempt.get(userId, id);
         if (!attempt) fail(404, "mission_not_found");
         if (attempt.run_id) fail(409, "mission_already_completed");
+        const mission = JSON.parse(attempt.mission);
+        if (!attempt.started && mission.type === missionTypes.goalChallenge
+          && storage.hasGoalAchievement(userId, attempt.goal_id)) {
+          fail(409, "goal_already_achieved");
+        }
         start.run(userId, id);
-        return JSON.parse(attempt.mission);
+        return mission;
       });
     },
     saveRun(userId, run) {
@@ -105,7 +118,15 @@ export function createMissionService(db, storage) {
           : JSON.parse(attempt.initial_state);
         const applied = applyMissionResult({ trainingState, goal, mission, result });
         const missionResult = { ...result, goalAchieved: applied.goalAchieved, feedback: applied.feedback };
-        if (JSON.stringify(storage.getActiveGoal(userId)) === attempt.goal) {
+        if (attempt.goal_id) {
+          missionResult.goalId = attempt.goal_id;
+          if (applied.goalAchieved) {
+            storage.recordGoalAchievement(userId, attempt.goal_id, attempt.goal, saved.run.id);
+          }
+        }
+        const active = storage.getActiveGoal(userId);
+        if (attempt.goal_id ? active.goalProgress?.goalId === attempt.goal_id :
+          JSON.stringify(active.goal) === attempt.goal) {
           putTraining.run(userId, JSON.stringify(applied.trainingState));
         }
         finish.run(saved.run.id, JSON.stringify(missionResult), userId, run.missionId);

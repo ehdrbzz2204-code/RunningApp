@@ -91,7 +91,7 @@ private fun AuthGate() {
                         }
                         when (val loginRes = authApi.login(email, password)) {
                             is AuthResult.Success -> {
-                                val withName = loginRes.data.copy(name = sessionStore.getName(email))
+                                val withName = loginRes.data.copy(name = sessionStore.getName(email) ?: loginRes.data.email.substringBefore('@'))
                                 sessionStore.saveSession(withName)
                                 session = withName
                             }
@@ -249,7 +249,7 @@ internal fun RunningApp(
                     when (tab) {
                         "홈" -> HomeContent(
                             recommendation,
-                            { startWithPermission("3km 자유 주행") },
+                            { startWithPermission("2km 자유 주행") },
                             { tab = "기록" },
                             { tab = "미션" },
                         )
@@ -280,17 +280,17 @@ internal fun RunningApp(
                     dialog = null
                 }
             )
-            "로그아웃" -> AlertDialog(
+            "로그아웃" -> RunnerDialog(
                 onDismissRequest = { dialog = null },
                 title = { Text("로그아웃") },
                 text = { Text("정말 로그아웃할까요?") },
-                confirmButton = { TextButton({ dialog = null; onLogout() }) { Text("로그아웃") } },
+                confirmButton = { DialogAction({ dialog = null; onLogout() }) { Text("로그아웃") } },
                 dismissButton = { TextButton({ dialog = null }) { Text("취소") } },
             )
-            else -> AlertDialog(
+            else -> RunnerDialog(
                 onDismissRequest = { dialog = null },
                 title = { Text(title) },
-                confirmButton = { TextButton({ dialog = null }) { Text("닫기") } },
+                confirmButton = { DialogAction({ dialog = null }) { Text("닫기") } },
             )
         }
     }

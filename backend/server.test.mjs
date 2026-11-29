@@ -104,10 +104,11 @@ test("assessment counts the first three qualifying runs once and uses distance-w
       baselinePaceSecondsPerKm: null,
     });
     assert.equal((await request("/assessment", "invalid")).status, 401);
-    assert.equal((await upload(token, { ...run, clientRunId: "short", distanceMeters: 2999 })).status, 201);
+    assert.equal((await upload(token, { ...run, clientRunId: "short", distanceMeters: 1999 })).status, 201);
     assert.equal((await upload(token, { ...run, clientRunId: "free", type: "free" })).status, 201);
-    assert.equal((await upload(token)).status, 201);
-    assert.equal((await upload(token)).status, 200);
+    const qualifying = { ...run, distanceMeters: 2000, movingSeconds: 840 };
+    assert.equal((await upload(token, qualifying)).status, 201);
+    assert.equal((await upload(token, qualifying)).status, 200);
     assert.equal((await upload(otherToken)).status, 201);
     assert.equal((await assessment()).completedRuns, 1);
 
@@ -136,7 +137,7 @@ test("active goals can be replaced, survive a restart, and remain private to eac
     assert.equal((await request(path, "invalid", "PUT", distance)).status, 401);
     const created = await request(path, token, "PUT", distance);
     assert.equal(created.status, 200);
-    assert.deepEqual(await created.json(), { goal: distance });
+    assert.deepEqual((await created.json()).goal, distance);
 
     for (const invalid of [
       null, { ...distance, targetDistanceMeters: 0 }, { ...pace, targetPaceSecondsPerKm: 4.2 },
@@ -146,15 +147,15 @@ test("active goals can be replaced, survive a restart, and remain private to eac
       assert.equal(rejected.status, 400);
       assert.deepEqual(await rejected.json(), { error: "invalid_goal" });
     }
-    assert.deepEqual(await (await request(path, token)).json(), { goal: distance });
+    assert.deepEqual((await (await request(path, token)).json()).goal, distance);
     assert.deepEqual(await (await request(path, otherToken)).json(), { goal: null });
     assert.equal((await request(path, otherToken, "PUT", distance)).status, 200);
     const updated = await request(path, token, "PUT", pace);
     assert.equal(updated.status, 200);
-    assert.deepEqual(await updated.json(), { goal: pace });
+    assert.deepEqual((await updated.json()).goal, pace);
     await restart();
-    assert.deepEqual(await (await request(path, token)).json(), { goal: pace });
-    assert.deepEqual(await (await request(path, otherToken)).json(), { goal: distance });
+    assert.deepEqual((await (await request(path, token)).json()).goal, pace);
+    assert.deepEqual((await (await request(path, otherToken)).json()).goal, distance);
   });
 });
 
@@ -164,7 +165,7 @@ test("registered accounts keep distinct data and can revoke or expire their sess
     const other = { ...credentials, email: "other@example.test" };
     const post = (path, body) => request(path, null, "POST", body);
 
-    const invalidRegistration = await post("/auth/register", { ...credentials, password: "too short" });
+    const invalidRegistration = await post("/auth/register", { ...credentials, password: "1234" });
     assert.equal(invalidRegistration.status, 400);
     const registered = await post("/auth/register", credentials);
     assert.equal(registered.status, 201);
@@ -217,7 +218,7 @@ test("registered accounts keep distinct data and can revoke or expire their sess
     assert.equal((await upload(session.accessToken)).status, 401);
     const signedBackIn = await (await post("/auth/login", credentials)).json();
     assert.deepEqual(signedBackIn.user, user);
-    assert.deepEqual(await (await request("/goals/active", signedBackIn.accessToken)).json(), { goal });
+    assert.deepEqual((await (await request("/goals/active", signedBackIn.accessToken)).json()).goal, goal);
   }, { enableDevTokens: false });
 });
 
@@ -227,7 +228,9 @@ test("mission results use the original conditions and apply only once after retr
     const recommend = () => request("/missions/recommend", token, "POST", { date });
     assert.equal((await (await recommend()).json()).status, "locked");
     for (let i = 0; i < 3; i++) {
-      assert.equal((await upload(token, { ...run, clientRunId: `assessment-${i}` })).status, 201);
+      assert.equal((await upload(token, {
+        ...run, clientRunId: `assessment-${i}`, distanceMeters: 2000, movingSeconds: 840,
+      })).status, 201);
     }
     assert.equal((await (await recommend()).json()).status, "needs_goal");
     const goal = { type: "distance", targetDistanceMeters: 5000 };
@@ -273,6 +276,59 @@ test("mission results use the original conditions and apply only once after retr
     } finally {
       db.close();
     }
+  });
+});
+
+test("achieved goals survive restart and stop recommending the same challenge", async () => {
+  await withServer(async ({ request, upload, restart }) => {
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await upload(token, { ...run, clientRunId: `goal-assessment-${i}` })).status, 201);
+    }
+    const goal = { type: "distance", targetDistanceMeters: 3000 };
+    const setGoal = async (value) => (await request("/goals/active", token, "PUT", value)).json();
+    const recommend = async (date) =>
+      (await request("/missions/recommend", token, "POST", { date })).json();
+    const start = (id) => request("/missions/start", token, "POST", { missionId: id });
+    const { goalProgress } = await setGoal(goal);
+    const { goalId } = goalProgress;
+    assert.equal(goalProgress.status, "active");
+    const [warmup] = (await recommend("2026-11-26")).missions;
+    assert.equal((await start(warmup.id)).status, 200);
+    assert.equal((await upload(token, {
+      ...run, clientRunId: "goal-warmup", type: "mission", missionId: warmup.id,
+    })).status, 201);
+    const challenge = (await recommend("2026-11-27")).missions.find(({ type }) => type === "goal_challenge");
+    const unused = (await recommend("2026-11-28")).missions.find(({ type }) => type === "goal_challenge");
+    assert.equal((await start(challenge.id)).status, 200);
+
+    const attempt = { ...run, clientRunId: "completed-goal", type: "mission", missionId: challenge.id };
+    const result = await upload(token, attempt);
+    assert.equal(result.status, 201);
+    const saved = await result.json();
+    assert.equal(saved.missionResult.goalAchieved, true);
+    assert.equal(saved.missionResult.goalId, goalId);
+
+    await restart();
+    assert.deepEqual(await (await upload(token, attempt)).json(), saved);
+    const active = await (await request("/goals/active", token)).json();
+    assert.equal(active.goalProgress.status, "achieved");
+    assert.equal(active.goalProgress.achievedRunId, saved.id);
+    assert.deepEqual(await setGoal(goal), active);
+    assert.equal((await start(unused.id)).status, 409);
+    const next = await recommend("2026-11-29");
+    assert.equal(next.goalProgress.status, "achieved");
+    assert.ok(next.missions.length > 0);
+    assert.ok(next.missions.every(({ type }) => type !== "goal_challenge"));
+
+    await setGoal({ ...goal, targetDistanceMeters: 5000 });
+    const reset = await setGoal(goal);
+    assert.notEqual(reset.goalProgress.goalId, goalId);
+    assert.equal(reset.goalProgress.status, "active");
+    const history = await (await request("/goals/achievements", token)).json();
+    assert.deepEqual(history.items, [{
+      goalId, goal, achievedRunId: saved.id, achievedAt: active.goalProgress.achievedAt,
+    }]);
+    assert.deepEqual(await (await request("/goals/achievements", otherToken)).json(), { items: [] });
   });
 });
 

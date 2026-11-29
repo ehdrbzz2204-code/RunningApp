@@ -15,11 +15,37 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 
 @Composable internal fun HomeContent(
-    data: RunnerData, start: () -> Unit, records: () -> Unit, missions: () -> Unit
+    data: RunnerData, start: () -> Unit, records: () -> Unit, missions: () -> Unit, setGoal: () -> Unit, startFreeRun: (() -> Unit)?,
+    savedMission: SavedMissionRun?, resumeMission: () -> Unit
 ) {
     val recommendation=data.missions.firstOrNull()
     val shape = RoundedCornerShape(24.dp)
-    Box(Modifier.fillMaxWidth().shadow(8.dp, shape, spotColor = Lime).clip(shape).background(Lime)) {
+    if (data.completed >= 3) {
+        val goal = data.goal
+        if (savedMission != null) {
+            SavedMissionHomeCard(savedMission, resumeMission)
+        } else CardBox(Lime) {
+            if (data.achievedGoalId != null) {
+                HomeHeading("러닝 목표 달성", "다음 목표를 정해볼까요?")
+                Action("새 러닝 목표 설정", setGoal)
+            } else if (goal == null) {
+                HomeHeading("초기 체력 측정 완료", "어떤 목표로 달릴까요?")
+                Label("목표를 정하면 내 페이스에 맞는 미션을 추천해요.", 13)
+                Action("러닝 목표 설정", setGoal)
+            } else {
+                HomeHeading("오늘의 맞춤 미션", "오늘은 어떻게 달려볼까요?")
+                Label("현재 목표 · " + goalSummary(goal), 13)
+                Action("미션 선택하기", missions)
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Label("오늘 컨디션에 맞는 미션을 골라보세요.", 12)
+                }
+            }
+        }
+        if (startFreeRun != null) CardBox {
+            HomeHeading("오늘의 미션 성공", "조금 더 달려볼까요?")
+            Action("자율 주행 시작", startFreeRun)
+        }
+    } else Box(Modifier.fillMaxWidth().shadow(8.dp, shape, spotColor = Lime).clip(shape).background(Lime)) {
         Canvas(Modifier.matchParentSize()) {
             drawCircle(Color.White.copy(alpha = .13f), 84.dp.toPx(), Offset(size.width, 0f))
             drawCircle(Color.White.copy(alpha = .10f), 55.dp.toPx(), Offset(size.width, 0f))
@@ -31,8 +57,8 @@ import androidx.compose.ui.unit.*
             }
             Spacer(Modifier.height(3.dp))
             Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
-                Text(when(data.completed){0->"첫 3km부터 시작해 볼까요?";3->"오늘도 가볍게 달려요";else->"초기 측정을 이어가요"},fontSize=23.sp,fontWeight=FontWeight.ExtraBold,color=Ink,letterSpacing=(-.8).sp)
-                Label(if(data.completed==3)"체력 측정을 완료했어요." else "3km 자유 주행을 세 번 마치면 맞춤 미션이 열려요.",13)
+                Text(when(data.completed){0->"첫 2km부터 시작해 볼까요?";3->"오늘도 가볍게 달려요";else->"초기 측정을 이어가요"},fontSize=23.sp,fontWeight=FontWeight.ExtraBold,color=Ink,letterSpacing=(-.8).sp)
+                Label(if(data.completed==3)"체력 측정을 완료했어요." else "2km 자유 주행을 세 번 마치면 맞춤 미션이 열려요.",13)
             }
             Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
                 Box(Modifier.fillMaxWidth().height(5.dp).background(Ink.copy(alpha=.13f),CircleShape)){
@@ -48,12 +74,12 @@ import androidx.compose.ui.unit.*
             }
             Button(start, Modifier.fillMaxWidth().heightIn(min=50.dp),shape=RoundedCornerShape(15.dp),colors=ButtonDefaults.buttonColors(containerColor=Ink)){
                 Box(Modifier.size(21.dp).background(Lime,CircleShape),contentAlignment=Alignment.Center){Label("▷",13,true)}
-                Spacer(Modifier.width(8.dp));Label("3km 자유 주행 시작",15,true,Color.White)
+                Spacer(Modifier.width(8.dp));Label("2km 자유 주행 시작",15,true,Color.White)
             }
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){Label("걷거나 쉬어도 괜찮아요. 나의 페이스 그대로 기록해요.",11)}
         }
     }
-    data.goal?.let { goal ->
+    data.goal?.takeIf { data.completed < 3 }?.let { goal ->
         CardBox {
             HomeHeading("현재 러닝 목표", goalSummary(goal))
         }
@@ -76,6 +102,7 @@ import androidx.compose.ui.unit.*
         if(data.week.getInt("runCount")==0) Label("첫 러닝을 마치면 주간 기록이 쌓여요.",12,false,Muted)
     }
     Spacer(Modifier.height(1.dp))
+    if (data.completed >= 3) return
     HomeHeading("맞춤 미션","나를 위한 다음 러닝")
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(Color(0xfff0f3ef)).clickable(onClick=missions).padding(15.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)){
@@ -94,3 +121,27 @@ import androidx.compose.ui.unit.*
 
 
 
+
+@Composable
+internal fun SavedMissionHomeCard(saved: SavedMissionRun, resume: () -> Unit) {
+    val meters = saved.run.distanceMeters
+    val target = org.json.JSONObject(saved.details).optInt("targetDistanceMeters")
+    CardBox(Lime) {
+        HomeHeading("오늘의 맞춤 미션", saved.run.title)
+        Label("지금까지 달린 거리", 12)
+        val distance = String.format(java.util.Locale.ROOT, "%.2f km", meters / 1000)
+        if (target > 0) {
+            Label("$distance / ${km(target)} km", 19, true)
+            LinearProgressIndicator(
+                progress = { (meters / target).coerceIn(0.0, 1.0).toFloat() },
+                modifier = Modifier.fillMaxWidth(),
+                color = Ink,
+                trackColor = Ink.copy(alpha = .15f),
+                drawStopIndicator = {},
+            )
+        } else {
+            Label(distance, 19, true)
+        }
+        Action("저장한 미션 이어 달리기", resume)
+    }
+}

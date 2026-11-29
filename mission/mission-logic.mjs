@@ -204,7 +204,7 @@ export function recommendMissions({ assessment, goal, trainingState = null, date
       completedRuns,
       requiredRuns,
       remainingRuns,
-      message: `3km 자유 주행을 ${remainingRuns}번 더 완료하면 맞춤 미션이 열려요.`,
+      message: `초기 체력 측정을 ${remainingRuns}번 더 완료하면 맞춤 미션을 받을 수 있어요.`,
     };
   }
   const fitness = fitnessLevel(assessment.baselinePaceSecondsPerKm);
