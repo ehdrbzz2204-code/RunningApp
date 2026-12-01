@@ -23,6 +23,14 @@ export const missionRules = Object.freeze({
   maxSpikeRatio: 1.1,
   // 거리 늘리기는 100m 단위로 올립니다. 250m 단위로는 짧은 거리에서 10%를 넘기 쉽습니다.
   longStepMeters: 100,
+  // 템포 페이스 범위
+  // - 빠른 쪽: 페이스 목표면 목표 페이스까지, 거리 목표면 측정 기록보다 20% 빠른 페이스까지. 어느 쪽이든 3′00″/km보다 빠르게는 하지 않습니다.
+  // - 느린 쪽: 측정 기록 +30초/km까지. 실패가 이어져도 측정 기록보다 한참 느린 "템포"를 내지 않습니다.
+  tempoFastestPaceSecondsPerKm: 180,
+  tempoDistanceGoalFastestRatio: 0.8,
+  tempoSlowestOffsetSeconds: 30,
+  // 회복 러닝 거리 상한. 편한 거리의 80%로 정하되 이 거리를 넘지 않습니다.
+  recoveryMaxMeters: 2000,
 });
 
 export const missionTypes = Object.freeze({
@@ -39,11 +47,11 @@ const { distanceStepMeters: STEP, minimumMissionDistanceMeters: MIN_DISTANCE } =
 /* 표시 도우미                                                          */
 /* ------------------------------------------------------------------ */
 
-/** 432 → "7′12″" */
+/** 432 → "7:12" (화면에는 "7:12/km"처럼 /km를 붙여 씁니다) */
 export function formatPace(secondsPerKm) {
   if (!Number.isFinite(secondsPerKm) || secondsPerKm <= 0) return "—";
   const s = Math.round(secondsPerKm);
-  return `${Math.floor(s / 60)}′${String(s % 60).padStart(2, "0")}″`;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 /** 2000 → "2km", 2500 → "2.5km", 2250 → "2.25km" */
@@ -110,8 +118,8 @@ export function validateGoal(goal, assessment = null) {
     }
   } else if (goal?.type === "pace") {
     const p = goal.targetPaceSecondsPerKm;
-    if (p < 180) errors.push({ code: "pace_too_fast", message: "목표 페이스는 3′00″보다 느리게 설정해 주세요." });
-    if (p > 720) errors.push({ code: "pace_too_slow", message: "목표 페이스는 12′00″보다 빠르게 설정해 주세요." });
+    if (p < 180) errors.push({ code: "pace_too_fast", message: "목표 페이스는 3:00/km보다 느리게 설정해 주세요." });
+    if (p > 720) errors.push({ code: "pace_too_slow", message: "목표 페이스는 12:00/km보다 빠르게 설정해 주세요." });
     if (!errors.length && baseline !== null) {
       if (p >= baseline) {
         warnings.push({ code: "pace_already_reached", message: `이미 측정 기록(${formatPace(baseline)}/km)보다 느린 목표예요. 더 빠른 목표를 권장해요.` });
@@ -153,11 +161,17 @@ export function createTrainingState(assessment, goal) {
     longDistanceMeters: floorTo(longest * missionRules.maxSpikeRatio, missionRules.longStepMeters),
     longestRunMeters: longest, // 지금까지 가장 긴 러닝 (처음엔 초기 측정 최장 거리)
     tempoDistanceMeters: Math.min(tempoDistanceByLevel[level], floorTo(longest)),
+    baselinePaceSecondsPerKm: base, // 초기 측정 기준 페이스 (템포 페이스 범위 계산용)
     easyPaceSecondsPerKm: base + 60, // 대화가 가능한 편한 속도
     tempoPaceSecondsPerKm: base - 5, // 측정 페이스보다 약간 빠르게
     consecutiveSuccess: 0,
     consecutiveFail: 0,
-    easySuccessStreak: 0, // 편안한 러닝 연속 성공 수 (2회마다 거리 +250m)
+    recoveryGrowthStreak: 0, // 장거리·회복 러닝 연속 성공 수 (2회마다 회복 러닝 거리 +250m)
+    longFailStreak: 0, // 장거리 쪽 미션 연속 미달성 수 (2회면 다음은 회복 러닝만)
+    paceFailStreak: 0, // 페이스 쪽 미션 연속 미달성 수 (2회면 다음은 회복 러닝만)
+    lastLongSucceeded: false, // 직전 장거리 쪽 미션(장거리, 거리 목표 도전) 성공 여부
+    lastPaceSucceeded: false, // 직전 페이스 쪽 미션(템포, 목표 페이스 체험, 페이스 목표 도전) 성공 여부
+    tempoSuccessStreak: 0, // 템포 연속 성공 수 (3회마다 거리 +250m)
     completedMissionCount: 0,
     recoveryNext: false,
     achievedGoal: null, // 목표 도전에 성공한 목표. 같은 목표로는 도전 미션을 다시 내지 않음
@@ -171,7 +185,6 @@ function capsFor(goal) {
       easyMax: Math.max(2000, floorTo(t * 0.7)),
       longMax: Math.max(MIN_DISTANCE, t),
       tempoMax: Math.max(MIN_DISTANCE, floorTo(t * 0.5)),
-      fastestTempoPace: 180,
     };
   }
   const ref = missionRules.paceGoalReferenceMeters;
@@ -179,14 +192,29 @@ function capsFor(goal) {
     easyMax: Math.max(2000, ref),
     longMax: floorTo(ref * 1.5),
     tempoMax: ref,
-    fastestTempoPace: goal.targetPaceSecondsPerKm, // 목표보다 빠르게 훈련시키지 않습니다.
   };
 }
 
 /** 목표를 바꿨을 때도 호출해 거리 상한과 페이스 하한을 다시 맞춥니다. */
+/**
+ * 템포 페이스 범위. 빠른 쪽은 페이스 목표면 목표 페이스, 거리 목표면 측정 기록 −20%이고 둘 다 3′00″보다 빠르지 않습니다.
+ * 느린 쪽은 측정 기록 +30초입니다. 예전에 저장된 상태라 기준 페이스가 없으면 빠른 쪽만 적용합니다.
+ */
+export function tempoPaceBounds(state, goal) {
+  const base = state.baselinePaceSecondsPerKm;
+  const known = Number.isFinite(base);
+  const goalFastest = goal.type === "pace" ? goal.targetPaceSecondsPerKm
+    : known ? Math.round(base * missionRules.tempoDistanceGoalFastestRatio) : -Infinity;
+  return {
+    fastest: Math.max(missionRules.tempoFastestPaceSecondsPerKm, goalFastest),
+    slowest: known ? base + missionRules.tempoSlowestOffsetSeconds : Infinity,
+  };
+}
+
 export function adjustStateForGoal(state, goal) {
   const c = capsFor(goal);
-  const tempoPace = Math.max(state.tempoPaceSecondsPerKm, c.fastestTempoPace);
+  const bounds = tempoPaceBounds(state, goal);
+  const tempoPace = clamp(state.tempoPaceSecondsPerKm, bounds.fastest, bounds.slowest);
   const spikeCap = spikeCapMeters(state);
   return {
     ...state,
@@ -210,8 +238,49 @@ export function sameGoal(a, b) {
     : a.targetPaceSecondsPerKm === b.targetPaceSecondsPerKm;
 }
 
+/** 미션이 장거리 쪽인지 페이스 쪽인지. 목표 도전은 목표 유형을 따릅니다. 회복 러닝(편안한 러닝)은 어느 쪽도 아닙니다. */
+function missionSide(mission, goal) {
+  if (mission.type === missionTypes.long) return "long";
+  if (mission.type === missionTypes.tempo || mission.type === missionTypes.goalPace) return "pace";
+  if (mission.type === missionTypes.goalChallenge) return goal.type === "distance" ? "long" : "pace";
+  return null;
+}
+
+function withSideResult(s, mission, goal, succeeded) {
+  const side = missionSide(mission, goal);
+  if (side === "long") {
+    s.lastLongSucceeded = succeeded;
+    s.longFailStreak = succeeded ? 0 : (s.longFailStreak ?? 0) + 1;
+  }
+  if (side === "pace") {
+    s.lastPaceSucceeded = succeeded;
+    s.paceFailStreak = succeeded ? 0 : (s.paceFailStreak ?? 0) + 1;
+  }
+  if (mission.type === missionTypes.easy) {
+    // 회복 러닝을 마치면(결과와 상관없이) 다시 장거리·페이스 미션을 주고, 연속 미달성은 새로 셉니다.
+    s.recoveryNext = false;
+    s.longFailStreak = 0;
+    s.paceFailStreak = 0;
+  } else if ((s.longFailStreak ?? 0) >= 2 || (s.paceFailStreak ?? 0) >= 2) {
+    s.recoveryNext = true;
+  }
+  // 회복 러닝 거리: 장거리 미션과 회복 러닝을 합쳐 2회 연속 성공할 때마다 +250m. 둘 중 하나라도 미달성이면 다시 셉니다.
+  if (mission.type === missionTypes.easy || mission.type === missionTypes.long) {
+    s.recoveryGrowthStreak = succeeded ? (s.recoveryGrowthStreak ?? 0) + 1 : 0;
+    if (succeeded && s.recoveryGrowthStreak % 2 === 0) s.easyDistanceMeters += STEP;
+  }
+  return s;
+}
+
+// 목표 도전은 목표와 같은 쪽 미션의 직전 결과만 봅니다. 같은 날 다른 쪽 미션에 실패해도 도전할 수 있습니다.
+// 이 값이 없는 예전 상태는 전체 연속 성공 횟수로 판단합니다.
+function lastSideSucceeded(goal, s) {
+  const value = goal.type === "distance" ? s.lastLongSucceeded : s.lastPaceSucceeded;
+  return typeof value === "boolean" ? value : s.consecutiveSuccess >= 1;
+}
+
 function readyForChallenge(goal, s, achieved) {
-  if (s.consecutiveSuccess < 1 || achieved) return false;
+  if (achieved || !lastSideSucceeded(goal, s)) return false;
   if (goal.type === "distance") return s.longDistanceMeters >= goal.targetDistanceMeters;
   return s.tempoPaceSecondsPerKm <= goal.targetPaceSecondsPerKm + 5 &&
     s.tempoDistanceMeters >= missionRules.paceGoalReferenceMeters * 0.6 &&
@@ -257,25 +326,27 @@ export function recommendMissions({ assessment, goal, trainingState = null, date
   const known = trainingState && {
     ...trainingState,
     longestRunMeters: Math.max(longestRun(trainingState), assessmentLongestRun(assessment)),
+    // 기준 페이스가 없는 예전 상태도 측정 결과로 채워 템포 페이스 범위를 적용합니다.
+    baselinePaceSecondsPerKm: trainingState.baselinePaceSecondsPerKm ?? assessment.baselinePaceSecondsPerKm,
   };
   let state = known ? adjustStateForGoal(known, goal) : createTrainingState(assessment, goal);
   const achieved = typeof goalAchieved === "boolean" ? goalAchieved : sameGoal(state.achievedGoal, goal);
   // 서버가 "아직 달성 전"이라고 하면(목표를 바꿨다가 되돌린 새 목표 등) 예전 달성 기록을 지웁니다.
   if (!achieved && sameGoal(state.achievedGoal, goal)) state = { ...state, achievedGoal: null };
   const day = dayNumber(date);
+  // 오늘의 미션: 장거리 미션 1개 + 페이스 미션 1개.
+  // 목표 도전 미션은 목표와 같은 쪽을 대신합니다(거리 목표 → 장거리 자리, 페이스 목표 → 페이스 자리).
+  // 같은 쪽(장거리 쪽 또는 페이스 쪽) 미션을 2회 연속 미달성하면 부상 예방을 위해 회복 러닝 1개만 줍니다.
   let types;
   if (state.recoveryNext) {
     types = [missionTypes.easy];
-  } else if (goal.type === "distance") {
-    const second = readyForChallenge(goal, state, achieved) ? missionTypes.goalChallenge
-      : day % 2 === 0 ? missionTypes.long : missionTypes.tempo;
-    types = [missionTypes.easy, second];
   } else {
-    const nearGoal = state.tempoPaceSecondsPerKm - goal.targetPaceSecondsPerKm <= 30;
-    const second = readyForChallenge(goal, state, achieved) ? missionTypes.goalChallenge
-      : day % 2 === 0 ? missionTypes.tempo
-      : nearGoal ? missionTypes.goalPace : missionTypes.long;
-    types = [missionTypes.easy, second];
+    const challenge = readyForChallenge(goal, state, achieved);
+    const nearGoal = goal.type === "pace" && state.tempoPaceSecondsPerKm - goal.targetPaceSecondsPerKm <= 30;
+    const longType = challenge && goal.type === "distance" ? missionTypes.goalChallenge : missionTypes.long;
+    const paceType = challenge && goal.type === "pace" ? missionTypes.goalChallenge
+      : nearGoal && day % 2 !== 0 ? missionTypes.goalPace : missionTypes.tempo;
+    types = [longType, paceType];
   }
 
   return {
@@ -289,11 +360,15 @@ export function recommendMissions({ assessment, goal, trainingState = null, date
   };
 }
 
+/** 회복 러닝 거리: 편한 거리의 80% (최소 1km, 최대 2km) */
+const recoveryDistanceMeters = (s) =>
+  clamp(floorTo(s.easyDistanceMeters * 0.8), MIN_DISTANCE, missionRules.recoveryMaxMeters);
+
 function buildMission(type, index, date, goal, s) {
   const base = { id: `${date}-${index}-${type}`, date, type };
   switch (type) {
     case missionTypes.easy: {
-      const d = s.recoveryNext ? Math.max(MIN_DISTANCE, floorTo(s.easyDistanceMeters * 0.8)) : s.easyDistanceMeters;
+      const d = s.recoveryNext ? recoveryDistanceMeters(s) : s.easyDistanceMeters;
       return {
         ...base,
         title: `편안하게 ${formatKm(d)} 달리기`,
@@ -319,7 +394,7 @@ function buildMission(type, index, date, goal, s) {
     case missionTypes.tempo:
       return {
         ...base,
-        title: `${formatKm(s.tempoDistanceMeters)}를 ${formatPace(s.tempoPaceSecondsPerKm)} 페이스로`,
+        title: `${formatKm(s.tempoDistanceMeters)}를 ${formatPace(s.tempoPaceSecondsPerKm)}/km 페이스로`,
         description: "조금 숨이 차지만 유지할 수 있는 속도로 일정하게 달려요.",
         targetDistanceMeters: s.tempoDistanceMeters,
         maxPaceSecondsPerKm: s.tempoPaceSecondsPerKm + 5,
@@ -331,7 +406,7 @@ function buildMission(type, index, date, goal, s) {
       const p = goal.targetPaceSecondsPerKm;
       return {
         ...base,
-        title: `목표 페이스 ${formatPace(p)}로 ${formatKm(d)}`,
+        title: `목표 페이스 ${formatPace(p)}/km로 ${formatKm(d)}`,
         description: "목표 페이스를 몸에 익혀요. 짧은 거리지만 페이스를 지키는 것이 핵심이에요.",
         targetDistanceMeters: d,
         maxPaceSecondsPerKm: p + 5,
@@ -353,7 +428,7 @@ function buildMission(type, index, date, goal, s) {
       }
       return {
         ...base,
-        title: `목표 도전! ${formatKm(missionRules.paceGoalReferenceMeters)}를 ${formatPace(goal.targetPaceSecondsPerKm)}로`,
+        title: `목표 도전! ${formatKm(missionRules.paceGoalReferenceMeters)}를 ${formatPace(goal.targetPaceSecondsPerKm)}/km로`,
         description: "목표 페이스로 기준 거리를 완주하면 목표 달성이에요.",
         targetDistanceMeters: missionRules.paceGoalReferenceMeters,
         maxPaceSecondsPerKm: goal.targetPaceSecondsPerKm + 3,
@@ -410,14 +485,13 @@ export function applyMissionResult({ trainingState, goal, mission, result }) {
 
 function onSuccess(s0, goal, mission, result) {
   const streak = s0.consecutiveSuccess + 1;
-  let s = { ...s0, consecutiveSuccess: streak, consecutiveFail: 0, recoveryNext: false,
+  let s = { ...s0, consecutiveSuccess: streak, consecutiveFail: 0,
     completedMissionCount: s0.completedMissionCount + 1,
     longestRunMeters: Math.max(longestRun(s0), result.distanceMeters) };
+  withSideResult(s, mission, goal, true);
   let nextHint;
   switch (mission.type) {
     case missionTypes.easy:
-      s.easySuccessStreak = (s0.easySuccessStreak ?? 0) + 1;
-      if (s.easySuccessStreak % 2 === 0) s.easyDistanceMeters += STEP;
       break;
     case missionTypes.long:
       // +10% 이내로 100m 단위 증가 (최소 +100m). 가장 긴 러닝 +10% 상한은 adjustStateForGoal에서 적용
@@ -426,7 +500,9 @@ function onSuccess(s0, goal, mission, result) {
       break;
     case missionTypes.tempo:
       s.tempoPaceSecondsPerKm -= 3;
-      if (streak % 3 === 0) s.tempoDistanceMeters += STEP;
+      // 템포 연속 성공 3회마다 거리 +250m. 같은 날 장거리 미션 결과와는 따로 셉니다.
+      s.tempoSuccessStreak = (s0.tempoSuccessStreak ?? 0) + 1;
+      if (s.tempoSuccessStreak % 3 === 0) s.tempoDistanceMeters += STEP;
       break;
     case missionTypes.goalPace:
       s.tempoPaceSecondsPerKm -= 2;
@@ -440,16 +516,23 @@ function onSuccess(s0, goal, mission, result) {
       break;
   }
   s.easyPaceSecondsPerKm = Math.min(s.easyPaceSecondsPerKm, s.tempoPaceSecondsPerKm + 65);
-  // 미션보다 길게 달려서 성공했다면 거리 늘리기도 실제 거리까지 따라 올립니다 (최장 +10% 상한은 아래에서 적용).
-  s.longDistanceMeters = Math.max(s.longDistanceMeters, floorTo(result.distanceMeters, missionRules.longStepMeters));
-  s = adjustStateForGoal(s, goal);
-  if (mission.type === missionTypes.easy) {
-    nextHint = s.easyDistanceMeters > s0.easyDistanceMeters
-      ? `편안한 러닝 거리가 ${formatKm(s.easyDistanceMeters)}로 늘어나요.`
-      : "이 흐름을 유지하면 편안한 러닝이 점점 더 쉬워져요.";
+  // 장거리 미션을 미션보다 길게 달려서 성공했다면 다음 장거리 거리도 실제 거리까지 따라 올립니다 (최장 +10% 상한은 아래에서 적용).
+  // 장거리 거리는 장거리 미션 결과로만 바뀝니다. 템포 등 다른 미션을 길게 달려도 올리지 않습니다.
+  if (mission.type === missionTypes.long) {
+    s.longDistanceMeters = Math.max(s.longDistanceMeters, floorTo(result.distanceMeters, missionRules.longStepMeters));
   }
-  if (mission.type === missionTypes.long) nextHint = `다음 거리 늘리기 미션은 ${formatKm(s.longDistanceMeters)}예요.`;
-  if (mission.type === missionTypes.tempo) nextHint = `다음 템포 러닝은 ${formatPace(s.tempoPaceSecondsPerKm)}/km로 조금 빨라져요.`;
+  s = adjustStateForGoal(s, goal);
+  const recoveryGrew = recoveryDistanceMeters(s) > recoveryDistanceMeters(s0)
+    ? ` 다음 회복 러닝 거리도 ${formatKm(recoveryDistanceMeters(s))}로 늘어나요.` : "";
+  if (mission.type === missionTypes.easy) {
+    nextHint = recoveryGrew ? recoveryGrew.trim() : "잘 회복했어요. 다음부터 다시 장거리·페이스 미션을 준비할게요.";
+  }
+  if (mission.type === missionTypes.long) nextHint = `다음 거리 늘리기 미션은 ${formatKm(s.longDistanceMeters)}예요.${recoveryGrew}`;
+  if (mission.type === missionTypes.tempo) {
+    nextHint = s.tempoPaceSecondsPerKm < s0.tempoPaceSecondsPerKm
+      ? `다음 템포 러닝은 ${formatPace(s.tempoPaceSecondsPerKm)}/km로 조금 빨라져요.`
+      : `템포 페이스 ${formatPace(s.tempoPaceSecondsPerKm)}/km를 유지해요. 지금 수준에서 가장 빠른 훈련 페이스예요.`;
+  }
 
   const pacePart = result.paceSecondsPerKm ? ` ${formatPace(result.paceSecondsPerKm)}/km로` : "";
   const fastPart = result.ranTooFast ? " 다만 권장보다 많이 빨랐어요. 무리하지 않게 페이스를 조절해 주세요." : "";
@@ -467,10 +550,13 @@ function onSuccess(s0, goal, mission, result) {
 
 function onFail(s0, goal, mission, result) {
   const fails = s0.consecutiveFail + 1;
-  let s = { ...s0, consecutiveFail: fails, consecutiveSuccess: 0, recoveryNext: fails >= 2, easySuccessStreak: 0,
+  let s = { ...s0, consecutiveFail: fails, consecutiveSuccess: 0,
     completedMissionCount: s0.completedMissionCount + 1,
     longestRunMeters: Math.max(longestRun(s0), result.distanceMeters) };
+  withSideResult(s, mission, goal, false);
+  if (missionSide(mission, goal) === "pace") s.tempoSuccessStreak = 0;
   const hints = [];
+  let tempoEased = false;
 
   if (result.failReason === "distance_short" || result.failReason === "both") {
     if (result.distanceRatio >= missionRules.retryThreshold) {
@@ -499,11 +585,16 @@ function onFail(s0, goal, mission, result) {
       hints.push(`편안한 러닝 기준 페이스를 ${formatPace(s.easyPaceSecondsPerKm)}/km로 조정했어요.`);
     } else {
       s.tempoPaceSecondsPerKm += clamp(half, 3, 10);
-      hints.push(`다음 템포 페이스를 ${formatPace(s.tempoPaceSecondsPerKm)}/km로 완화했어요.`);
+      tempoEased = true;
     }
   }
-  if (s.recoveryNext) hints.push("다음에는 회복 러닝 하나만 준비할게요.");
   s = adjustStateForGoal(s, goal);
+  if (tempoEased) {
+    hints.push(s.tempoPaceSecondsPerKm > s0.tempoPaceSecondsPerKm
+      ? `다음 템포 페이스를 ${formatPace(s.tempoPaceSecondsPerKm)}/km로 완화했어요.`
+      : `템포 페이스 ${formatPace(s.tempoPaceSecondsPerKm)}/km는 그대로 두고 다시 도전해요.`);
+  }
+  if (s.recoveryNext) hints.push("다음에는 회복 러닝 하나만 준비할게요.");
 
   const percent = Math.min(100, Math.round(result.distanceRatio * 100));
   const pacePart = result.paceSecondsPerKm ? `, 평균 ${formatPace(result.paceSecondsPerKm)}/km` : "";
