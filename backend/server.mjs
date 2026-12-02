@@ -9,6 +9,7 @@ import { createStorage } from "./storage.mjs";
 import { createMissionService } from "./mission-service.mjs";
 import { createRunHistory, normalizeFinishedAt, readHistoryQuery, readStatsQuery } from "./run-history.mjs";
 import { createRunSegments, maxSegmentBodyBytes, normalizeRunSegments } from "./run-segments.mjs";
+import { normalizeCadence } from "./cadence.mjs";
 
 const devTokens = new Map(Object.entries(JSON.parse(process.env.RUN_API_TOKENS ?? "{}")));
 if ([...devTokens].some(([token, user]) =>
@@ -24,8 +25,8 @@ mkdirSync(dirname(databasePath), { recursive: true });
 const db = new DatabaseSync(databasePath);
 const storage = createStorage(db);
 const missions = createMissionService(db, storage);
-const runHistory = createRunHistory(db);
 const runSegments = createRunSegments(db);
+const runHistory = createRunHistory(db);
 const auth = createAuth(createAuthStorage(db));
 
 function reply(response, status, body) {
@@ -51,7 +52,7 @@ async function readJson(request, maxBytes) {
 }
 
 function normalizeRun(input) {
-  const { clientRunId, distanceMeters, movingSeconds, type, missionId = null, finishedAt } = input ?? {};
+  const { clientRunId, distanceMeters, movingSeconds, type, missionId = null, finishedAt, cadence: rawCadence } = input ?? {};
   const validId = (value) => typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
   if (!validId(clientRunId) ||
       !Number.isSafeInteger(distanceMeters) || distanceMeters < 0 ||
@@ -60,6 +61,11 @@ function normalizeRun(input) {
     return null;
   }
   const run = { clientRunId, distanceMeters, movingSeconds, type, missionId };
+  if (rawCadence != null) {
+    const cadence = normalizeCadence(rawCadence, movingSeconds * 1000 + 999);
+    if (!cadence) return null;
+    run.cadence = cadence;
+  }
   // Preserve the stored payload for retries from clients that omit the timestamp.
   if (finishedAt == null) return run;
   const timestamp = normalizeFinishedAt(finishedAt);
@@ -153,6 +159,9 @@ const routes = new Map([
     }
     reply(response, 200, runHistory.stats(userId, query));
   }],
+  ["GET /analysis/growth", (_request, response, userId) => {
+    reply(response, 200, runHistory.growth(userId));
+  }],
   ["POST /missions/recommend", withJsonBody((input) => {
     const date = input?.date;
     if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
@@ -227,8 +236,9 @@ const server = createServer(async (request, response) => {
   const route = `${request.method} ${target}`;
   const publicHandler = publicRoutes.get(route);
   const segmentRunId = /^PUT \/runs\/([a-zA-Z0-9_-]{1,128})\/segments$/.exec(route)?.[1];
+  const analysisRunId = /^GET \/runs\/([a-zA-Z0-9_-]{1,128})\/analysis$/.exec(route)?.[1];
   const handle = routes.get(route);
-  if (!publicHandler && !handle && !segmentRunId) {
+  if (!publicHandler && !handle && !segmentRunId && !analysisRunId) {
     reply(response, 404, { error: "not_found" });
     return;
   }
@@ -246,6 +256,12 @@ const server = createServer(async (request, response) => {
     }
     if (segmentRunId) {
       await uploadRunSegments(request, response, userId, segmentRunId);
+      return;
+    }
+    if (analysisRunId) {
+      const analysis = runSegments.analyze(userId, analysisRunId);
+      if (!analysis) reply(response, 404, { error: "not_found" });
+      else reply(response, 200, analysis);
       return;
     }
     await handle(request, response, userId, sessionUser, token);

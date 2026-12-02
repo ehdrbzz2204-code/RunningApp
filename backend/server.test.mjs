@@ -130,6 +130,12 @@ test("segment uploads verify ownership and preserve the first upload across retr
     const history = await (await request("/runs", token)).json();
     assert.equal(history.items[0].id, id);
     const path = `/runs/${id}/segments`;
+    const analysisPath = `/runs/${id}/analysis`;
+    const emptyAnalysis = await request(analysisPath, token);
+    assert.equal(emptyAnalysis.status, 200);
+    assert.equal((await emptyAnalysis.json()).status, "insufficient_data");
+    assert.equal((await request(analysisPath, "bad")).status, 401);
+    assert.equal((await request(analysisPath, otherToken)).status, 404);
     const segments = [
       { startDistanceMeters: 0, endDistanceMeters: 100, movingSeconds: 34, valid: true },
       { startDistanceMeters: 100, endDistanceMeters: 115.3, movingSeconds: 4.7, valid: false },
@@ -165,6 +171,12 @@ test("segment uploads verify ownership and preserve the first upload across retr
     assert.deepEqual(await conflict.json(), { error: "run_segments_conflict" });
     await restart();
     assert.equal((await put()).status, 200);
+    const response = await request(analysisPath, token);
+    assert.equal(response.status, 200);
+    const analysis = await response.json();
+    assert.deepEqual(analysis.segments, segments.map((segment) => ({ ...segment, cadence: null, cadenceSpm: null })));
+    assert.equal(analysis.meanPaceSecondsPerKm, 340);
+    assert.equal(analysis.excludedSegmentCount, 1);
     const db = new DatabaseSync(databasePath, { readOnly: true });
     try {
       const saved = db.prepare("SELECT run_id, payload FROM run_segments").all();
@@ -174,6 +186,74 @@ test("segment uploads verify ownership and preserve the first upload across retr
     } finally {
       db.close();
     }
+  });
+});
+
+test("measured cadence is optional and persists for the owner at run and segment level", async () => {
+  await withServer(async ({ request, upload, restart }) => {
+    const cadence = { steps: 84, measuredMilliseconds: 30_000 };
+    const summary = { ...run, distanceMeters: 100, movingSeconds: 40, cadence };
+    assert.equal((await upload(token, { ...summary, cadence: { ...cadence, measuredMilliseconds: 45_000 } })).status, 400);
+    const saved = await upload(token, summary);
+    assert.equal(saved.status, 201);
+    const { id } = await saved.json();
+    const segment = { startDistanceMeters: 0, endDistanceMeters: 100, movingSeconds: 40, valid: true, cadence };
+    const put = (sample) => request(`/runs/${id}/segments`, token, "PUT", { clientRunId: run.clientRunId, segments: [sample] });
+    assert.equal((await put({ ...segment, valid: false })).status, 400);
+    assert.equal((await put(segment)).status, 201);
+    await restart();
+    assert.equal((await upload(token, summary)).status, 200);
+    assert.equal((await put(segment)).status, 200);
+    const history = await (await request("/runs", token)).json();
+    assert.equal(history.items[0].cadenceSpm, 168);
+    const analysis = await (await request(`/runs/${id}/analysis`, token)).json();
+    assert.equal(analysis.cadenceSpm, 168);
+    assert.deepEqual(analysis.segments, [{ ...segment, cadenceSpm: 168 }]);
+    assert.equal((await request(`/runs/${id}/analysis`, otherToken)).status, 404);
+
+    const legacy = { ...summary, clientRunId: "legacy", cadence: null };
+    assert.equal((await upload(token, legacy)).status, 201);
+    assert.equal((await upload(token, { ...legacy, cadence: undefined })).status, 200);
+    const records = await (await request("/runs", token)).json();
+    assert.equal(records.items.find((item) => item.clientRunId === "legacy").cadenceSpm, null);
+  });
+});
+
+test("growth endpoint is account-scoped and reflects newly uploaded runs and segments", async () => {
+  await withServer(async ({ request, upload }) => {
+    const path = "/analysis/growth";
+    assert.equal((await request(path, "invalid")).status, 401);
+    const growth = async (bearer = token) => {
+      const response = await request(path, bearer);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    assert.equal((await growth()).status, "insufficient_data");
+    const create = async (day, seconds, bearer = token) => {
+      const response = await upload(bearer, { clientRunId: `growth-${day}`, type: "free",
+        distanceMeters: 600, movingSeconds: seconds, finishedAt: `2026-11-${day}T00:00:00Z` });
+      assert.equal(response.status, 201);
+      return response.json();
+    };
+    const early = await create(20, 252);
+    const latest = await create(24, 240);
+    await create(25, 240, otherToken);
+    const comparison = await growth();
+    assert.equal(comparison.status, "comparison");
+    assert.deepEqual(comparison.runIds, [latest.id, early.id]);
+    assert.equal(comparison.averagePace.change, -20);
+    assert.equal(comparison.paceVariation.usedRunCount, 0);
+
+    const segments = Array.from({ length: 6 }, (_, index) => ({ startDistanceMeters: index * 100,
+      endDistanceMeters: (index + 1) * 100, movingSeconds: 40, valid: true }));
+    assert.equal((await request(`/runs/${latest.id}/segments`, token, "PUT", { clientRunId: latest.clientRunId, segments })).status, 201);
+    assert.equal((await growth()).paceVariation.usedRunCount, 1);
+    const newest = await create(26, 228);
+    const trend = await growth();
+    assert.equal(trend.status, "trend");
+    assert.deepEqual(trend.runIds, [newest.id, latest.id, early.id]);
+    assert.equal(trend.paceVariation.change, null);
+    assert.equal((await growth(otherToken)).runIds.length, 1);
   });
 });
 
