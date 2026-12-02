@@ -1,6 +1,6 @@
 import type { RunnerData, RunnerGoal, RunRecordItem } from "../types/running";
 
-const DEFAULT_BASE_URL = "http://10.0.2.2:3000";
+const DEFAULT_BASE_URL = "http://127.0.0.1:3000";
 
 export function createEmptyRunnerData(now = new Date()): RunnerData {
   const isoDate = now.toISOString().slice(0, 10);

@@ -11,18 +11,32 @@ import {
 } from "../types/running";
 import { Action, CardBox, Glyph, SectionHeading } from "./RunDesign";
 
+function formatShortPace(secondsPerKm?: number | null): string | null {
+  if (
+    typeof secondsPerKm !== "number" ||
+    !Number.isFinite(secondsPerKm) ||
+    secondsPerKm <= 0
+  ) {
+    return null;
+  }
+  return `${PaceCalculator.formatPace(secondsPerKm).replace(" /km", "")}/km`;
+}
+
 export function RunningGoalCard({
   data,
   onPress,
+  readOnly = false,
 }: {
   data: RunnerData;
   onPress: () => void;
+  readOnly?: boolean;
 }) {
   const goalUnlocked = data.completed >= 3;
+  const interactive = goalUnlocked && !readOnly;
   return (
     <TouchableOpacity
       style={styles.goalDarkCard}
-      disabled={!goalUnlocked}
+      disabled={!interactive}
       onPress={onPress}
       activeOpacity={0.85}
     >
@@ -30,13 +44,17 @@ export function RunningGoalCard({
         <Text style={styles.goalIconText}>{goalUnlocked ? "◎" : "🔒"}</Text>
       </View>
       <View style={styles.flexOne}>
-        <Text style={styles.goalCaption}>나의 러닝 목표</Text>
+        <Text style={styles.goalCaption}>
+          {readOnly ? "최종 러닝 목표" : "나의 러닝 목표"}
+        </Text>
         {goalUnlocked ? (
           <>
             <Text style={styles.goalMain}>
               {data.goal ? goalSummary(data.goal) : "목표 미설정"}
             </Text>
-            <Text style={styles.goalLime}>거리 또는 페이스 목표</Text>
+            <Text style={styles.goalLime}>
+              {readOnly ? "현재 설정된 목표" : "거리 또는 페이스 목표"}
+            </Text>
           </>
         ) : (
           <>
@@ -45,7 +63,7 @@ export function RunningGoalCard({
           </>
         )}
       </View>
-      {goalUnlocked ? <Text style={styles.goalArrow}>›</Text> : null}
+      {interactive ? <Text style={styles.goalArrow}>›</Text> : null}
     </TouchableOpacity>
   );
 }
@@ -53,9 +71,11 @@ export function RunningGoalCard({
 export function SavedMissionHomeCard({
   saved,
   onResume,
+  onStartFreeRun,
 }: {
   saved: SavedMissionRun;
   onResume: () => void;
+  onStartFreeRun?: () => void;
 }) {
   const meters = saved.run.distanceMeters;
   let targetMeters = 0;
@@ -85,7 +105,18 @@ export function SavedMissionHomeCard({
       ) : (
         <Text style={styles.progressHeadline}>{(meters / 1000).toFixed(2)} km</Text>
       )}
-      <Action title="저장한 미션 이어 달리기" onPress={onResume} />
+      {onStartFreeRun ? (
+        <View style={styles.dualBtnRow}>
+          <View style={styles.flexOne}>
+            <Action title="미션 수행하기" onPress={onResume} />
+          </View>
+          <View style={styles.flexOne}>
+            <Action title="그냥 달리기" onPress={onStartFreeRun} />
+          </View>
+        </View>
+      ) : (
+        <Action title="미션 수행하기" onPress={onResume} />
+      )}
     </CardBox>
   );
 }
@@ -110,63 +141,102 @@ export function HomeContent({
   onResumeMission: () => void;
 }) {
   const recommendation = data.missions[0];
+  const miniMissions = data.missions.slice(0, 2);
   const progressRatio = Math.max(0, Math.min(1, data.completed / 3));
   const paceStr = PaceCalculator.formatPace(
     data.week.averagePaceSecondsPerKm,
   ).replace(" /km", "");
 
+  const weekComment =
+    data.week.runCount === 0
+      ? "이번 주 첫 러닝을 시작해 보세요."
+      : data.week.runCount >= 3
+        ? "이번 주 러닝 리듬을 아주 잘 이어가고 있어요."
+        : "페이스 리듬을 잘 유지하고 있어요.";
+
   return (
     <View style={styles.stackGap}>
       {data.completed >= 3 ? (
-        <>
-          {savedMission ? (
-            <SavedMissionHomeCard saved={savedMission} onResume={onResumeMission} />
-          ) : (
-            <CardBox backgroundColor={colors.lime}>
-              {data.achievedGoalId ? (
-                <>
-                  <SectionHeading
-                    kicker="러닝 목표 달성"
-                    title="다음 목표를 정해볼까요?"
-                  />
-                  <Action title="새 러닝 목표 설정" onPress={onSetGoal} />
-                </>
-              ) : !data.goal ? (
-                <>
-                  <SectionHeading
-                    kicker="초기 체력 측정 완료"
-                    title="어떤 목표로 달릴까요?"
-                  />
-                  <Text style={styles.bodyText}>
-                    목표를 정하면 내 페이스에 맞는 미션을 추천해요.
-                  </Text>
-                  <Action title="러닝 목표 설정" onPress={onSetGoal} />
-                </>
-              ) : (
-                <>
-                  <SectionHeading
-                    kicker="오늘의 맞춤 미션"
-                    title="오늘은 어떻게 달려볼까요?"
-                  />
-                  <Action title="미션 선택하기" onPress={onOpenMissions} />
-                  <Text style={styles.centerCaption}>
-                    오늘 컨디션에 맞는 미션을 골라보세요.
-                  </Text>
-                </>
-              )}
-            </CardBox>
-          )}
+        savedMission ? (
+          <SavedMissionHomeCard
+            saved={savedMission}
+            onResume={onResumeMission}
+            onStartFreeRun={onStartFreeRun}
+          />
+        ) : (
+          <CardBox backgroundColor={colors.lime}>
+            {data.achievedGoalId ? (
+              <>
+                <SectionHeading
+                  kicker="러닝 목표 달성"
+                  title="다음 목표를 정해볼까요?"
+                />
+                <Action title="새 러닝 목표 설정" onPress={onSetGoal} />
+              </>
+            ) : !data.goal ? (
+              <>
+                <SectionHeading
+                  kicker="초기 체력 측정 완료"
+                  title="어떤 목표로 달릴까요?"
+                />
+                <Text style={styles.bodyText}>
+                  목표를 정하면 내 페이스에 맞는 미션을 추천해요.
+                </Text>
+                <Action title="러닝 목표 설정" onPress={onSetGoal} />
+              </>
+            ) : (
+              <>
+                <SectionHeading
+                  kicker="오늘의 맞춤 미션"
+                  title="오늘은 어떻게 달려볼까요?"
+                />
+                {miniMissions.length > 0 ? (
+                  <View style={styles.miniMissionList}>
+                    {miniMissions.map((item, idx) => {
+                      const distText =
+                        typeof item.targetDistanceMeters === "number"
+                          ? `${formatKm(item.targetDistanceMeters)} km`
+                          : null;
+                      const paceText = formatShortPace(
+                        item.recommendedPaceSecondsPerKm,
+                      );
+                      const metaText = [distText, paceText]
+                        .filter(Boolean)
+                        .join(" · ");
+                      const tagLabel =
+                        item.type === "tempo" || item.type === "goal_pace"
+                          ? "페이스"
+                          : idx === 0
+                            ? "장거리"
+                            : "추천";
 
-          {onStartFreeRun ? (
-            <CardBox>
-              <SectionHeading
-                kicker="오늘의 미션 성공"
-                title="조금 더 달려볼까요?"
-              />
-              <Action title="자율 주행 시작" onPress={onStartFreeRun} />
-            </CardBox>
-          ) : null}
-        </>
+                      return (
+                        <View
+                          key={item.id ?? `${item.title}-${idx}`}
+                          style={styles.miniMissionItem}
+                        >
+                          <View style={styles.miniMissionTop}>
+                            <Text style={styles.miniMissionTag}>{tagLabel}</Text>
+                            {metaText ? (
+                              <Text style={styles.miniMissionMeta}>{metaText}</Text>
+                            ) : null}
+                          </View>
+                          <Text style={styles.miniMissionTitle} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+                <Action title="미션 선택하기" onPress={onOpenMissions} />
+                <Text style={styles.centerCaption}>
+                  오늘 컨디션에 맞는 미션을 골라보세요.
+                </Text>
+              </>
+            )}
+          </CardBox>
+        )
       ) : (
         <View style={styles.limeHero}>
           <View style={styles.heroTopRow}>
@@ -230,10 +300,6 @@ export function HomeContent({
         </View>
       )}
 
-      {data.completed >= 3 && data.goal ? (
-        <RunningGoalCard data={data} onPress={onSetGoal} />
-      ) : null}
-
       <View style={styles.weekHeaderRow}>
         <SectionHeading kicker="이번 주" title="차곡차곡 쌓인 러닝" />
         <TouchableOpacity onPress={onOpenRecords}>
@@ -265,12 +331,14 @@ export function HomeContent({
             <Text style={styles.weekStatLabel}>평균 페이스</Text>
           </View>
         </View>
-        {data.week.runCount === 0 ? (
-          <Text style={styles.emptyWeekHint}>
-            첫 러닝을 마치면 주간 기록이 쌓여요.
-          </Text>
-        ) : null}
+        <Text style={styles.emptyWeekHint}>{weekComment}</Text>
       </CardBox>
+
+      {data.completed >= 3 && data.goal ? (
+        <CardBox>
+          <SectionHeading kicker="최종 러닝 목표" title={goalSummary(data.goal)} />
+        </CardBox>
+      ) : null}
 
       {data.completed < 3 ? (
         <>
@@ -309,10 +377,14 @@ export function MissionContent({
   recommendation,
   onStartMission,
   completed,
+  goal,
+  achievedGoalId,
 }: {
   recommendation?: DashboardMission;
   onStartMission: (title: string) => void;
   completed: number;
+  goal?: RunnerData["goal"];
+  achievedGoalId?: string | null;
 }) {
   if (completed >= 3 && !recommendation) {
     return (
@@ -324,6 +396,24 @@ export function MissionContent({
 
   const remainingAssessments = Math.max(0, 3 - completed);
   const isLocked = completed < 3 && !recommendation;
+
+  const minPaceText = formatShortPace(recommendation?.minPaceSecondsPerKm);
+  const maxPaceText = formatShortPace(recommendation?.maxPaceSecondsPerKm);
+  const paceRangeText =
+    minPaceText && maxPaceText ? `${minPaceText} ~ ${maxPaceText}` : null;
+
+  const tipText =
+    recommendation?.type === "tempo" || recommendation?.type === "goal_pace"
+      ? "처음 5분은 가볍게 워밍업한 뒤 숨이 살짝 차는 페이스 구간을 일정하게 유지해 보세요."
+      : recommendation?.type === "easy"
+        ? "옆 사람과 짧은 문장을 나눌 수 있을 만큼 여유로운 페이스로 끝까지 리듬을 지켜보세요."
+        : "초반 1km는 무리하지 않고 몸을 풀면서 목표 거리와 페이스 감각을 익혀 보세요.";
+
+  const goalStatusLine = achievedGoalId
+    ? "현재 목표를 달성했어요. 새 목표를 설정하면 다음 도전 미션이 이어져요."
+    : goal
+      ? `최종 목표(${goalSummary(goal)}) 진행 중 · 같은 쪽 미션 성공으로 목표 도전에 가까워져요.`
+      : "초기 측정 완료 후 목표를 설정하면 맞춤 미션과 목표 도전이 열려요.";
 
   return (
     <View style={styles.stackGap}>
@@ -357,6 +447,52 @@ export function MissionContent({
           onPress={() => onStartMission(recommendation?.title ?? "2km 자유 주행")}
         />
       </View>
+
+      {recommendation ? (
+        <>
+          <View style={styles.specChipsRow}>
+            {typeof recommendation.targetDistanceMeters === "number" ? (
+              <View style={styles.specChip}>
+                <Text style={styles.specChipLabel}>목표 거리</Text>
+                <Text style={styles.specChipValue}>
+                  {formatKm(recommendation.targetDistanceMeters)} km
+                </Text>
+              </View>
+            ) : null}
+
+            {typeof recommendation.recommendedPaceSecondsPerKm === "number" ? (
+              <View style={styles.specChip}>
+                <Text style={styles.specChipLabel}>권장 페이스</Text>
+                <Text style={styles.specChipValue}>
+                  {PaceCalculator.formatPace(
+                    recommendation.recommendedPaceSecondsPerKm,
+                  )}
+                </Text>
+              </View>
+            ) : null}
+
+            {paceRangeText ? (
+              <View style={styles.specChip}>
+                <Text style={styles.specChipLabel}>허용 구간</Text>
+                <Text style={styles.specChipValue}>{paceRangeText}</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text style={styles.ruleHintText}>
+            GPS 오차 2% 허용 · 90% 이상 달리면 같은 거리 재도전, 같은 쪽 2회 연속 미달성 시 회복 러닝 전환
+          </Text>
+
+          <CardBox>
+            <SectionHeading kicker="목표 진행 상황" title={goalStatusLine} />
+          </CardBox>
+
+          <CardBox>
+            <SectionHeading kicker="러닝 팁" title="이렇게 달려보세요" />
+            <Text style={styles.bodyText}>{tipText}</Text>
+          </CardBox>
+        </>
+      ) : null}
 
       {completed < 3 ? (
         <>
@@ -463,6 +599,7 @@ const styles = StyleSheet.create({
   stackGap: { gap: 12 },
   gapTiny: { gap: 3 },
   gapSmall: { gap: 7 },
+  dualBtnRow: { flexDirection: "row", gap: 8, alignItems: "center" },
   bodyText: { fontSize: 13, color: colors.ink, lineHeight: 19 },
   smallLabel: { fontSize: 12, color: colors.ink },
   centerCaption: { fontSize: 12, color: colors.ink, textAlign: "center" },
@@ -474,6 +611,36 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   progressFill: { height: "100%", backgroundColor: colors.ink },
+  miniMissionList: {
+    gap: 6,
+  },
+  miniMissionItem: {
+    backgroundColor: "rgba(20,35,31,0.06)",
+    borderRadius: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    gap: 2,
+  },
+  miniMissionTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  miniMissionTag: {
+    fontSize: 10,
+    fontWeight: "800",
+    color: colors.ink,
+  },
+  miniMissionMeta: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: colors.muted,
+  },
+  miniMissionTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: colors.ink,
+  },
   limeHero: {
     backgroundColor: colors.lime,
     borderRadius: radii.card,
@@ -572,7 +739,7 @@ const styles = StyleSheet.create({
   weekStatUnit: { fontSize: 10, fontWeight: "400", color: colors.muted },
   weekStatLabel: { fontSize: 11, color: colors.muted },
   weekDivider: { width: 1, height: 26, backgroundColor: colors.mist },
-  emptyWeekHint: { fontSize: 12, color: colors.muted },
+  emptyWeekHint: { fontSize: 12, color: colors.muted, marginTop: 6 },
   lockedMissionRow: {
     backgroundColor: "#f0f3ef",
     borderRadius: 17,
@@ -636,6 +803,38 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: colors.muted,
     textAlign: "center",
+  },
+  specChipsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  specChip: {
+    flexGrow: 1,
+    minWidth: "30%",
+    backgroundColor: colors.white,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.borderSoft,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    gap: 3,
+  },
+  specChipLabel: {
+    fontSize: 11,
+    color: colors.muted,
+    fontWeight: "600",
+  },
+  specChipValue: {
+    fontSize: 14,
+    color: colors.ink,
+    fontWeight: "800",
+  },
+  ruleHintText: {
+    fontSize: 11,
+    lineHeight: 16,
+    color: colors.muted,
+    paddingHorizontal: 2,
   },
   previewCard: {
     backgroundColor: colors.white,
