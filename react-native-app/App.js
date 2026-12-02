@@ -28,8 +28,11 @@ import {
   pace,
 } from "./api";
 import Running from "./Running";
+import RunPaceAnalysis from "./RunPaceAnalysis";
 import Records, { stats, weekStart } from "./Records";
-import { currentRun, startRun, pauseRun } from "./tracking";
+import { currentRun, startRun, pauseRun, watchRunCadence } from "./tracking";
+import { measuredCadence, withSegmentCadence } from "./cadence-samples.mjs";
+import { completePaceSegments } from "./pace-segments.mjs";
 const tabs = ["홈", "미션", "기록", "마이"];
 const icons = ["home", "mission", "records", "profile"];
 const empty = { history: [], missions: [], assessment: { completedRuns: 0 } };
@@ -103,7 +106,10 @@ function Screen() {
       const cached = await read("dashboard:" + id, null);
       if (live) load(cached);
       const r = await currentRun();
-      if (live) track(r?.userId === id ? r : null);
+      const pending = await read("queue:" + id, []);
+      const savedToQueue = r?.userId === id && !r.since && pending.some(item => item.clientRunId === r.id);
+      if (live && savedToQueue) await write("active-run", null);
+      if (live) track(r?.userId === id && !savedToQueue ? r : null);
       if (live) await refresh(session);
     })();
     return () => {
@@ -123,10 +129,14 @@ function Screen() {
     };
   }, [run?.since]);
   useEffect(() => {
-    if (!session || !queue.length) return;
+    if (run?.since) return watchRunCadence(run.id, run.since);
+  }, [run?.id, run?.since]);
+  const hasPendingUploads = queue.some(item => !item.segmentUploadError);
+  useEffect(() => {
+    if (!session || !hasPendingUploads) return;
     const timer = setInterval(() => refresh(), 30000);
     return () => clearInterval(timer);
-  }, [session, queue.length]);
+  }, [session, hasPendingUploads]);
   const d = data || empty,
     count = d.assessment.completedRuns,
     achieved = d.goalProgress?.status === "achieved",
@@ -219,16 +229,21 @@ function Screen() {
       return;
     }
     if (r.mission) payload.missionId = r.mission.id;
+    const cadence = measuredCadence(r.cadenceSamples?.total, r.elapsedMs - r.baseMs);
+    if (cadence) payload.cadence = cadence;
     const key = "queue:" + session.user.id;
     while (syncing.current)
       await new Promise((resolve) => setTimeout(resolve, 50));
     const q = await read(key, []);
-    if (!q.some((x) => x.clientRunId === r.id)) q.push(payload);
+    const paceSegments = withSegmentCadence(completePaceSegments(r.paceSegments), r.cadenceSamples);
+    if (!q.some((x) => x.clientRunId === r.id)) {
+      q.push(paceSegments.length ? { ...payload, paceSegments } : payload);
+    }
     await write(key, q);
     outbox(q);
     await write("active-run", null);
     track(null);
-    finish({ r, payload });
+    finish({ r, payload, paceSegments });
     show("");
     await refresh();
   }
@@ -241,6 +256,8 @@ function Screen() {
       id: Date.now().toString(36) + "-free",
       baseMeters: r.meters,
       baseMs: r.elapsedMs,
+      paceSegments: null,
+      cadenceSamples: null,
     });
   }
   async function logout() {
@@ -263,6 +280,7 @@ function Screen() {
   const actual =
     result && !result.tooShort &&
     d.history.find((r) => r.clientRunId === result.payload.clientRunId);
+  const pendingResult = result && queue.find(item => item.clientRunId === result.payload.clientRunId);
   const week = d.history.filter(
     (r) => r.finishedAt && Date.parse(dayKey(r.finishedAt)) >= weekStart(),
   );
@@ -310,7 +328,6 @@ function Screen() {
         </T>
       )}
       <T>{r.feedback?.message}</T>
-      <T>{r.feedback?.nextHint}</T>
     </>
   );
   return (
@@ -385,6 +402,17 @@ function Screen() {
           {actual?.missionResult && (
             <Card>{feedback(actual.missionResult)}</Card>
           )}
+          {!result.tooShort && (
+            <RunPaceAnalysis
+              key={result.payload.clientRunId}
+              runId={actual?.id}
+              token={session.accessToken}
+              localSegments={result.paceSegments}
+              localCadence={result.payload.cadence}
+              pending={Boolean(!pendingResult?.segmentUploadError && (!actual || pendingResult?.serverRunId))}
+            />
+          )}
+          {actual?.missionResult?.feedback?.nextHint && <T>{actual.missionResult.feedback.nextHint}</T>}
           {!result.tooShort && result.payload.type === "assessment" && (
             <T>
               {result.payload.distanceMeters >= 2000
@@ -394,8 +422,13 @@ function Screen() {
             </T>
           )}
           <T>{result.tooShort ? "100m 미만이라 기록이 저장되지 않았어요." :
-            actual ? "서버 저장 완료" : "기기에 저장됨 · 전송 대기"}</T>
-          {queue.some(item => item.clientRunId === result.payload.clientRunId) && (
+            actual || pendingResult?.serverRunId ? "서버 저장 완료" : "기기에 저장됨 · 전송 대기"}</T>
+          {pendingResult?.serverRunId && (
+            <T>{pendingResult.segmentUploadError
+              ? "구간 데이터 전송 실패 · 기기에 보관됨"
+              : "구간 데이터 전송 대기 중"}</T>
+          )}
+          {pendingResult && !pendingResult.segmentUploadError && (
             <>
               {!!error && <T>{error}</T>}
               {button("전송 다시 시도", () => refresh(session, result.payload.clientRunId), true)}
@@ -560,6 +593,8 @@ function Screen() {
             ) : tab === "기록" ? (
               <Records
                 history={d.history}
+                token={session.accessToken}
+                refreshKey={d.sync}
                 open={(r) => {
                   detail(r);
                   show("러닝 기록 상세");
@@ -666,6 +701,8 @@ function Screen() {
             <>
               {metric(record)}
               {record.missionResult && feedback(record.missionResult)}
+              <RunPaceAnalysis key={record.id} runId={record.id} token={session.accessToken} localCadence={record.cadence} />
+              {record.missionResult?.feedback?.nextHint && <T>{record.missionResult.feedback.nextHint}</T>}
             </>
           ) : modal === "오프라인 기록 및 동기화" ? (
             <>
@@ -673,10 +710,12 @@ function Screen() {
                 마지막 동기화 ·{" "}
                 {d.sync ? new Date(d.sync).toLocaleString() : "—"}
               </T>
-              <T>전송 대기 {queue.length}건</T>
+              <T>전송 대기 {queue.filter(item => !item.segmentUploadError).length}건</T>
               {queue.map((r) => (
                 <T key={r.clientRunId}>
                   {km(r.distanceMeters)} km · {clock(r.movingSeconds)}
+                  {r.segmentUploadError ? " · 구간 전송 실패 · 기기에 보관됨" :
+                    r.serverRunId ? " · 구간 전송 대기" : ""}
                 </T>
               ))}
               {button("다시 동기화", () => refresh())}

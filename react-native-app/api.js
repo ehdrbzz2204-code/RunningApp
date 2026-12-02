@@ -1,4 +1,5 @@
 import Storage from "@react-native-async-storage/async-storage";
+import { syncRunQueue } from "./run-sync.mjs";
 export const apiRoot =
   process.env.EXPO_PUBLIC_API_URL || "http://10.0.2.2:3000";
 export const dayKey = (time = Date.now()) =>
@@ -35,22 +36,13 @@ export async function dashboard(session, onlyRunId) {
     user: { id },
   } = session;
   const queueKey = "queue:" + id;
-  let queue = await read(queueKey, []);
-  const pending = onlyRunId ? queue.filter(run => run.clientRunId === onlyRunId) : queue;
-  for (const run of pending) {
-    try {
-      await request("/runs", t, run);
-    } catch (error) {
-      if (error.status === 409 && error.code === "mission_already_completed") {
-        // Keep the local attempt without retrying a mission the server has closed.
-        await write("closed-attempt:" + id + ":" + run.clientRunId, run);
-      } else if (error.status !== 400 || error.code !== "run_too_short") {
-        throw error;
-      }
-    }
-    queue = queue.filter(item => item.clientRunId !== run.clientRunId);
-    await write(queueKey, queue);
-  }
+  await syncRunQueue(await read(queueKey, []), {
+    onlyRunId,
+    uploadRun: (run) => request("/runs", t, run),
+    uploadSegments: (runId, body) => request(`/runs/${encodeURIComponent(runId)}/segments`, t, body, "PUT"),
+    saveQueue: (queue) => write(queueKey, queue),
+    archiveClosedRun: (run) => write("closed-attempt:" + id + ":" + run.clientRunId, run),
+  });
   const [assessment, goal, offers] = await Promise.all([
     request("/assessment", t),
     request("/goals/active", t),

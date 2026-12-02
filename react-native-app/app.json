@@ -3,7 +3,8 @@
     "name": "우연 러닝",
     "slug": "running-app-mobile",
     "android": {
-      "package": "com.wooyeon.running.mobile"
+      "package": "com.wooyeon.running.mobile",
+      "permissions": ["android.permission.ACTIVITY_RECOGNITION"]
     },
     "plugins": [
       [
