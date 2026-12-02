@@ -8,3 +8,7 @@
 *.log
 .DS_Store
 Thumbs.db
+
+frontend-android-backup/
+.idea/
+frontend-react/src/.idea/
