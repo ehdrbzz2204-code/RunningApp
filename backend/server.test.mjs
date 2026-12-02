@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { syncRunQueue } from "../react-native-app/run-sync.mjs";
+import { completePaceSegments, recordPaceSample } from "../react-native-app/pace-segments.mjs";
 
 const token = "a".repeat(32);
 const otherToken = "b".repeat(32);
@@ -254,6 +256,57 @@ test("growth endpoint is account-scoped and reflects newly uploaded runs and seg
     assert.deepEqual(trend.runIds, [newest.id, latest.id, early.id]);
     assert.equal(trend.paceVariation.change, null);
     assert.equal((await growth(otherToken)).runIds.length, 1);
+  });
+});
+
+test("a GPS fixture survives interrupted sync and feeds both analysis endpoints", async () => {
+  await withServer(async ({ request, upload, restart }) => {
+    const baseline = { clientRunId: "baseline", distanceMeters: 600, movingSeconds: 270,
+      type: "free", finishedAt: "2026-11-20T06:00:00Z" };
+    assert.equal((await upload(token, baseline)).status, 201);
+
+    let splits;
+    let distance = 0;
+    for (const seconds of [40, 40, 35, 35, 45, 45]) {
+      for (let i = 0; i < 5; i++) {
+        splits = recordPaceSample(splits, distance, distance + 20, seconds / 5);
+        distance += 20;
+      }
+    }
+    const run = { ...baseline, clientRunId: "gps-retry", movingSeconds: 240, finishedAt: "2026-11-26T06:00:00Z" };
+    let queue = [{ ...run, paceSegments: completePaceSegments(splits) }];
+    const saveQueue = async (updated) => { queue = JSON.parse(JSON.stringify(updated)); };
+    await syncRunQueue(queue, {
+      uploadRun: async (summary) => {
+        const response = await upload(token, summary);
+        assert.equal(response.status, 201);
+        return response.json();
+      },
+      uploadSegments: async () => { throw new Error("connection interrupted after summary upload"); },
+      saveQueue,
+    });
+    const [{ serverRunId }] = queue;
+    assert.ok(serverRunId);
+    const path = `/runs/${serverRunId}/analysis`;
+    assert.equal((await (await request(path, token)).json()).status, "insufficient_data");
+    await restart();
+    await syncRunQueue(queue, {
+      uploadRun: async () => assert.fail("summary already uploaded"),
+      uploadSegments: async (id, body) => {
+        const response = await request(`/runs/${id}/segments`, token, "PUT", body);
+        if (response.status !== 201) throw Error(`segment upload returned ${response.status}`);
+      },
+      saveQueue,
+    });
+    assert.deepEqual(queue, []);
+    const pace = await (await request(path, token)).json();
+    assert.equal(pace.validSegmentCount, 6);
+    assert.equal(pace.latePace.slowedDown, true);
+    const growth = await (await request("/analysis/growth", token)).json();
+    assert.equal(growth.status, "comparison");
+    assert.equal(growth.averagePace.change, -50);
+    assert.equal(growth.paceVariation.usedRunCount, 1);
+    assert.equal((await request(path, otherToken)).status, 404);
   });
 });
 

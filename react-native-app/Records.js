@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { View, Pressable } from "react-native";
 import { Btn, T, Card, lime, mist, ink } from "./ui";
 import { dayKey, km, pace } from "./api";
+import GrowthAnalysis from "./GrowthAnalysis";
 const DAY = 86400000;
 export function stats(items) {
   return items.reduce(
@@ -13,10 +14,11 @@ export function weekStart() {
   const t = Date.parse(dayKey());
   return t - ((new Date(t).getUTCDay() + 6) % 7) * DAY;
 }
-export default function Records({ history, open }) {
+export default function Records({ history, open, token, refreshKey }) {
   const [monthly, mode] = useState(false),
     [offset, move] = useState(0),
     [selected, select] = useState(null);
+  const [showGrowth, setShowGrowth] = useState(false);
   const today = new Date(dayKey());
   const start = monthly
     ? Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + offset, 1)
@@ -142,6 +144,10 @@ export default function Records({ history, open }) {
       ) : (
         <WeekCharts start={start} groups={groups} />
       )}
+      <Btn light onPress={() => setShowGrowth(!showGrowth)}>
+        {showGrowth ? "성장 분석 접기" : "성장 분석 확인하기"}
+      </Btn>
+      {showGrowth && <GrowthAnalysis token={token} refreshKey={refreshKey} />}
       <T size={21} bold>
         {selected || "최근 활동"}
       </T>

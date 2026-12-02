@@ -1,6 +1,10 @@
 import * as Location from "expo-location";
 import * as Tasks from "expo-task-manager";
+import { Pedometer } from "expo-sensors";
+import { AppState } from "react-native";
 import { read, write } from "./api";
+import { recordPaceSample } from "./pace-segments.mjs";
+import { cadenceObservation, recordCadenceInterval } from "./cadence-samples.mjs";
 const TASK = "running-position";
 let chain = Promise.resolve();
 function locked(fn) {
@@ -11,6 +15,58 @@ function locked(fn) {
 export const currentRun = () => read("active-run", null);
 export const elapsed = (r) =>
   r.elapsedMs + (r.since ? Date.now() - r.since : 0);
+
+let requestedCadencePermission = false;
+
+export function watchRunCadence(runId, since) {
+  let enabled = false;
+  let closed = false;
+  let sensor;
+
+  function updateSubscription(appState) {
+    if (appState !== "active") {
+      sensor?.remove();
+      sensor = undefined;
+      return;
+    }
+    if (!enabled || closed || sensor) return;
+
+    let previous;
+    sensor = Pedometer.watchStepCount(({ steps }) => {
+      const time = Date.now();
+      const subscription = sensor;
+      locked(async () => {
+        const run = await currentRun();
+        if (closed || !subscription || sensor !== subscription || run?.id !== runId || run.since !== since) return;
+        const next = cadenceObservation(run, steps, time);
+        const recorded = previous && recordCadenceInterval(run.cadenceSamples, previous, next);
+        previous = next;
+        if (recorded && recorded !== run.cadenceSamples) {
+          run.cadenceSamples = recorded;
+          await write("active-run", run);
+        }
+      }).catch(() => {});
+    });
+  }
+
+  const stateListener = AppState.addEventListener("change", updateSubscription);
+  (async () => {
+    if (!(await Pedometer.isAvailableAsync()) || closed) return;
+    let permission = await Pedometer.getPermissionsAsync();
+    if (!permission.granted && permission.canAskAgain && !requestedCadencePermission && !closed) {
+      requestedCadencePermission = true;
+      permission = await Pedometer.requestPermissionsAsync();
+    }
+    enabled = permission.granted;
+    updateSubscription(AppState.currentState);
+  })().catch(() => {});
+
+  return () => {
+    closed = true;
+    stateListener.remove();
+    sensor?.remove();
+  };
+}
 function distance(a, b) {
   const rad = Math.PI / 180;
   const h =
@@ -28,10 +84,13 @@ Tasks.defineTask(TASK, ({ data, error }) =>
     for (const loc of data.locations) {
       if (
         loc.timestamp < r.since ||
-        loc.timestamp <= r.lastTime ||
-        loc.coords.accuracy > 50
+        loc.timestamp <= r.lastTime
       )
         continue;
+      if (loc.coords.accuracy > 50) {
+        if (r.last) r.paceSampleUncertain = true;
+        continue;
+      }
       const point = {
         latitude: loc.coords.latitude,
         longitude: loc.coords.longitude,
@@ -42,10 +101,21 @@ Tasks.defineTask(TASK, ({ data, error }) =>
         (delta < 2 || delta / ((loc.timestamp - r.lastTime) / 1000) > 12)
       )
         continue;
-      if (r.last) r.currentPaceSeconds = Math.round((loc.timestamp - r.lastTime) / delta);
+      if (r.last) {
+        const sampleMs = loc.timestamp - r.lastTime;
+        r.currentPaceSeconds = Math.round(sampleMs / delta);
+        r.paceSegments = recordPaceSample(
+          r.paceSegments,
+          r.meters - r.baseMeters,
+          r.meters + delta - r.baseMeters,
+          sampleMs / 1000,
+          !r.paceSampleUncertain,
+        );
+      }
       r.meters += delta;
       r.last = point;
       r.lastTime = loc.timestamp;
+      r.paceSampleUncertain = false;
       r.segments[r.segments.length - 1].push(point);
     }
     await write("active-run", r);
@@ -73,6 +143,7 @@ export async function startRun(userId, type, mission, base) {
       since: Date.now(),
       last: null,
       lastTime: 0,
+      paceSampleUncertain: false,
       segments: [...r.segments, []],
     }),
   );
