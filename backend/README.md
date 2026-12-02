@@ -90,6 +90,32 @@ node backend/server.mjs
 
 오프라인에서 주행을 마치면 종료 시각을 기기에 기록하고 재전송에도 같은 값을 보냅니다. 서버는 밀리초가 없는 UTC 시각에도 `.000`을 붙여 저장합니다.
 
+## 러닝 구간 업로드
+
+러닝 요약을 저장한 뒤 응답의 서버 `id`로 `PUT /runs/:runId/segments`를 호출합니다. `Authorization: Bearer <token>`과 `Content-Type: application/json`을 사용합니다.
+
+```json
+{
+  "clientRunId": "c45bbdbd-8481-4078-8104-ef4373ea8e21",
+  "segments": [
+    {"startDistanceMeters": 0, "endDistanceMeters": 100, "movingSeconds": 34, "valid": true},
+    {"startDistanceMeters": 100, "endDistanceMeters": 115.3, "movingSeconds": 4.7, "valid": false}
+  ]
+}
+```
+
+구간은 1~1,000개이며 본문은 최대 128 KiB입니다. 거리는 미터, 이동 시간은 초 단위입니다. 소수, 부분 구간, 측정 공백을 허용합니다. 구간은 거리순으로 보내며 서로 겹치지 않아야 합니다. `valid: false`는 불완전한 측정임을 나타냅니다. 마지막 구간 끝과 구간 이동 시간 합은 요약의 거리와 시간을 넘지 않아야 합니다. 앱의 정수 변환을 고려해 거리는 최대 0.5m, 시간은 1초 미만까지 차이를 허용합니다.
+
+| 상태 | 응답 |
+| --- | --- |
+| `201` / `200` | 처음 저장 / 동일 데이터 재전송. 두 응답 모두 `runId`, `clientRunId`, `segmentCount`를 반환합니다. |
+| `400` | `invalid_run_segments`. 잘못된 필드, 구간 순서·범위 또는 요약과의 불일치입니다. |
+| `401` / `404` | 인증 실패 / 해당 계정의 러닝을 찾을 수 없습니다. |
+| `409` | `client_run_id_conflict` 또는 `run_segments_conflict`. 기존 데이터를 그대로 보관합니다. |
+| `413` / `415` | `payload_too_large` / `expected_json`. |
+
+구간은 SQLite `run_segments` 테이블에 러닝당 한 건으로 저장합니다. 구간 업로드가 실패해도 앞서 저장된 러닝 요약과 미션 결과는 유지됩니다.
+
 ## 러닝 기록 조회
 
 `GET /runs?limit=20`은 Bearer 토큰에 해당하는 계정의 러닝 기록만 조회합니다. `limit`은 1~100이고 기본값은 20입니다. 응답은 `{"items":[...],"nextCursor":null}` 형식입니다. `nextCursor`에 값이 있으면 다음 요청의 `cursor`에 그대로 보냅니다. 잘못된 파라미터나 사용할 수 없는 커서는 `400 invalid_history_query`입니다.
