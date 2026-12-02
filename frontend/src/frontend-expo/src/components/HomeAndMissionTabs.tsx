@@ -322,12 +322,25 @@ export function MissionContent({
     );
   }
 
+  const remainingAssessments = Math.max(0, 3 - completed);
+  const isLocked = completed < 3 && !recommendation;
+
   return (
     <View style={styles.stackGap}>
       <View style={styles.missionBanner}>
+        {isLocked ? (
+          <View style={styles.greenLockBanner}>
+            <Text style={styles.greenLockIcon}>🔒</Text>
+            <Text style={styles.greenLockTitle}>맞춤 미션 잠김</Text>
+            <Text style={styles.greenLockSub}>
+              초기 체력 측정 {remainingAssessments}회 완료 시 열려요
+            </Text>
+          </View>
+        ) : null}
+
         <View style={styles.missionBadge}>
           <Text style={styles.missionBadgeText}>
-            {recommendation ? "오늘의 미션" : `${Math.max(0, 3 - completed)}회 남음`}
+            {recommendation ? "오늘의 미션" : `${remainingAssessments}회 남음`}
           </Text>
         </View>
         <Text style={styles.missionBannerTitle}>
@@ -585,6 +598,30 @@ const styles = StyleSheet.create({
     padding: 20,
     alignItems: "center",
     gap: 12,
+  },
+  greenLockBanner: {
+    width: "100%",
+    backgroundColor: colors.lime,
+    borderWidth: 1,
+    borderColor: "rgba(46, 125, 50, 0.35)",
+    borderRadius: 18,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    alignItems: "center",
+    gap: 3,
+  },
+  greenLockIcon: {
+    fontSize: 16,
+  },
+  greenLockTitle: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#14231f",
+  },
+  greenLockSub: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: "#1b5e20",
   },
   missionBadge: {
     backgroundColor: "rgba(20,35,31,0.07)",
