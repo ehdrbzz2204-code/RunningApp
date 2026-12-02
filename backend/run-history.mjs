@@ -1,3 +1,6 @@
+import { summarizeGrowth } from "./run-growth.mjs";
+import { cadenceSpm } from "./cadence.mjs";
+
 const sortTime = "COALESCE(json_extract(runs.payload, '$.finishedAt'), '')";
 const runIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
@@ -85,6 +88,45 @@ export function createRunHistory(db) {
     FROM runs
     WHERE user_id = ? AND ${sortTime} >= ? AND ${sortTime} < ?
   `);
+  const growthRecords = db.prepare(`
+    WITH candidates AS NOT MATERIALIZED (
+      SELECT runs.id, runs.user_id, ${sortTime} AS finished_at,
+             json_extract(runs.payload, '$.type') AS run_type,
+             json_extract(runs.payload, '$.distanceMeters') AS distance,
+             json_extract(runs.payload, '$.movingSeconds') AS seconds,
+             mission_attempts.mission, mission_attempts.goal
+      FROM runs
+      LEFT JOIN mission_attempts ON mission_attempts.run_id = runs.id AND mission_attempts.user_id = runs.user_id
+      WHERE runs.user_id = ? AND ${sortTime} > ''
+        AND json_extract(runs.payload, '$.distanceMeters') >= 100
+        AND json_extract(runs.payload, '$.movingSeconds') > 0
+    ), latest AS (
+      SELECT * FROM candidates ORDER BY finished_at DESC, id DESC LIMIT 1
+    ), comparable AS (
+      SELECT c.* FROM candidates c CROSS JOIN latest l
+      WHERE c.run_type = l.run_type AND c.distance BETWEEN l.distance * 0.8 AND l.distance * 1.2
+        AND (c.id = l.id OR c.run_type <> 'mission' OR (
+          json_extract(c.mission, '$.type') = json_extract(l.mission, '$.type')
+          AND json_extract(c.goal, '$.type') = json_extract(l.goal, '$.type')
+          AND json_extract(c.mission, '$.targetDistanceMeters')
+            BETWEEN json_extract(l.mission, '$.targetDistanceMeters') * 0.8
+            AND json_extract(l.mission, '$.targetDistanceMeters') * 1.2
+          AND json_extract(c.mission, '$.maxPaceSecondsPerKm')
+            BETWEEN json_extract(l.mission, '$.maxPaceSecondsPerKm') * 0.8
+            AND json_extract(l.mission, '$.maxPaceSecondsPerKm') * 1.2
+          AND (json_extract(c.mission, '$.minPaceSecondsPerKm') IS NULL) =
+              (json_extract(l.mission, '$.minPaceSecondsPerKm') IS NULL)
+          AND (json_extract(l.mission, '$.minPaceSecondsPerKm') IS NULL OR
+            json_extract(c.mission, '$.minPaceSecondsPerKm')
+              BETWEEN json_extract(l.mission, '$.minPaceSecondsPerKm') * 0.8
+              AND json_extract(l.mission, '$.minPaceSecondsPerKm') * 1.2)
+        ))
+      ORDER BY c.finished_at DESC, c.id DESC LIMIT 5
+    )
+    SELECT c.id, c.finished_at, c.distance, c.seconds, run_segments.payload AS segments
+    FROM comparable c LEFT JOIN run_segments ON run_segments.run_id = c.id
+    ORDER BY c.finished_at DESC, c.id DESC
+  `);
 
   function list(userId, { limit, cursor }) {
     const anchor = cursor === null ? null : findCursor.get(userId, cursor);
@@ -99,6 +141,8 @@ export function createRunHistory(db) {
         id,
         ...run,
         finishedAt: run.finishedAt ?? null,
+        cadence: run.cadence ?? null,
+        cadenceSpm: cadenceSpm(run.cadence),
         averagePaceSecondsPerKm: run.distanceMeters > 0
           ? Math.round(run.movingSeconds / (run.distanceMeters / 1000))
           : null,
@@ -120,5 +164,16 @@ export function createRunHistory(db) {
     };
   }
 
-  return { list, stats };
+  function growth(userId) {
+    const records = growthRecords.all(userId).map((row) => ({
+      id: row.id,
+      finishedAt: row.finished_at,
+      distanceMeters: row.distance,
+      movingSeconds: row.seconds,
+      segments: JSON.parse(row.segments ?? "[]"),
+    }));
+    return summarizeGrowth(records);
+  }
+
+  return { list, stats, growth };
 }

@@ -1,3 +1,6 @@
+import { analyzeRunSegments } from "./run-segment-analysis.mjs";
+import { cadenceSpm, compareCadenceByThird, normalizeCadence } from "./cadence.mjs";
+
 export const maxSegmentBodyBytes = 128 * 1024;
 const maxSegments = 1000;
 
@@ -11,13 +14,19 @@ export function normalizeRunSegments(input) {
   const normalized = [];
   let previousEnd = 0;
   for (const segment of segments) {
-    const { startDistanceMeters, endDistanceMeters, movingSeconds, valid } = segment ?? {};
+    const { startDistanceMeters, endDistanceMeters, movingSeconds, valid, cadence: rawCadence } = segment ?? {};
     if (!Number.isFinite(startDistanceMeters) || startDistanceMeters < previousEnd ||
         !Number.isFinite(endDistanceMeters) || endDistanceMeters <= startDistanceMeters ||
         !Number.isFinite(movingSeconds) || movingSeconds <= 0 || typeof valid !== "boolean") {
       return null;
     }
-    normalized.push({ startDistanceMeters, endDistanceMeters, movingSeconds, valid });
+    const sample = { startDistanceMeters, endDistanceMeters, movingSeconds, valid };
+    if (rawCadence != null) {
+      const cadence = normalizeCadence(rawCadence, Math.round(movingSeconds * 1000));
+      if (!valid || !cadence) return null;
+      sample.cadence = cadence;
+    }
+    normalized.push(sample);
     previousEnd = endDistanceMeters;
   }
   return { clientRunId, segments: normalized };
@@ -36,8 +45,28 @@ export function createRunSegments(db) {
     ON CONFLICT (run_id) DO NOTHING
   `);
   const findSegments = db.prepare("SELECT payload FROM run_segments WHERE run_id = ?");
+  const findOwnedSegments = db.prepare(`
+    SELECT runs.payload AS summary, run_segments.payload AS segments
+    FROM runs LEFT JOIN run_segments ON run_segments.run_id = runs.id
+    WHERE runs.id = ? AND runs.user_id = ?
+  `);
 
   return {
+    analyze(userId, runId) {
+      const saved = findOwnedSegments.get(runId, userId);
+      if (!saved) return null;
+      const { distanceMeters, cadence } = JSON.parse(saved.summary);
+      const segments = JSON.parse(saved.segments ?? "[]");
+      return {
+        ...analyzeRunSegments(distanceMeters, segments),
+        cadence: cadence ?? null,
+        cadenceSpm: cadenceSpm(cadence),
+        cadenceComparison: compareCadenceByThird(distanceMeters, segments),
+        segments: segments.map((segment) => ({ ...segment,
+          cadence: segment.cadence ?? null, cadenceSpm: cadenceSpm(segment.cadence),
+        })),
+      };
+    },
     save(userId, runId, { clientRunId, segments }) {
       const run = findRun.get(runId, userId);
       if (!run) return { status: 404, body: { error: "not_found" } };

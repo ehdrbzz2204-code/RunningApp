@@ -48,6 +48,7 @@ node backend/server.mjs
 | `type` | 문자열 | 필수. `free`, `assessment` 또는 `mission`. |
 | `missionId` | 문자열 또는 null | `mission`이면 서버에서 시작한 미션의 ID가 필수입니다. 그 외에는 생략하거나 `null`을 보냅니다. |
 | `finishedAt` | 문자열 또는 null | 실제 주행 종료 시각. UTC ISO 8601 형식으로 전송합니다. 예를 들어 `2026-11-27T06:30:00.000Z`입니다. 구버전 앱은 생략하거나 `null`을 보낼 수 있습니다. |
+| `cadence` | 객체 또는 null | 선택. 실제 걸음 수 `steps`와 센서 측정 시간 `measuredMilliseconds`를 보냅니다. 데이터가 없으면 생략하거나 `null`을 보냅니다. |
 
 ### 요청 예시
 
@@ -117,6 +118,12 @@ node backend/server.mjs
 
 구간은 SQLite `run_segments` 테이블에 러닝당 한 건으로 저장합니다. 구간 업로드가 실패해도 앞서 저장된 러닝 요약과 미션 결과는 유지됩니다.
 
+`GET /runs/:runId/analysis`는 본인 러닝의 구간과 서버가 계산한 평균 페이스, 편차, 초반·후반 비교, 지속적인 속도 변화 구간을 반환합니다. 구간이 없거나 유효 구간이 부족하면 `200`과 `status: "insufficient_data"`를 반환하며, 계산할 수 없는 지표는 `null`입니다. 인증 실패는 `401`, 없거나 다른 계정의 러닝은 `404`입니다. 이 조회에는 OpenAI 키가 필요하지 않습니다.
+
+유효 구간에는 전체 러닝과 같은 형식의 선택 `cadence`를 보낼 수 있습니다. 센서 측정 시간은 5초 이상이고 해당 러닝 또는 구간 이동 시간 이내여야 합니다. `GET /runs`와 분석 조회는 저장된 `cadence` 및 `cadenceSpm`을 반환하며, 실측값이 없는 값은 `null`입니다. 평균은 총걸음을 실제 센서 측정 시간으로 나눠 분당 걸음 수로 환산합니다.
+
+구간 분석의 `cadenceComparison`은 초반과 후반 1/3에 케이던스를 측정한 100m 구간이 각각 2개 이상일 때 같은 구간의 페이스와 케이던스를 함께 반환합니다. 구간 수 기준은 앱의 데이터 품질 기준입니다. 걸음 빈도와 주행 속도의 관계를 관찰한 Burns 등의 연구와 개인의 선호 걸음 빈도를 기준으로 실험한 Heiderscheit 등의 연구를 참고했습니다. 이 비교에서 공통 목표 케이던스나 변화의 원인을 도출하지 않습니다. [Burns 등, 2019](https://pubmed.ncbi.nlm.nih.gov/30543498/) · [Heiderscheit 등, 2011](https://pmc.ncbi.nlm.nih.gov/articles/PMC3022995/)
+
 ## 러닝 기록 조회
 
 `GET /runs?limit=20`은 Bearer 토큰에 해당하는 계정의 러닝 기록만 조회합니다. `limit`은 1~100이고 기본값은 20입니다. 응답은 `{"items":[...],"nextCursor":null}` 형식입니다. `nextCursor`에 값이 있으면 다음 요청의 `cursor`에 그대로 보냅니다. 잘못된 파라미터나 사용할 수 없는 커서는 `400 invalid_history_query`입니다.
@@ -124,6 +131,12 @@ node backend/server.mjs
 각 항목에는 `id`, `clientRunId`, `distanceMeters`, `movingSeconds`, `type`, `missionId`, `finishedAt`, `averagePaceSecondsPerKm`, `missionResult`가 들어갑니다. 거리가 0이면 평균 페이스, 미션 결과가 없으면 `missionResult`는 `null`입니다.
 
 실제 종료 시각이 최신인 기록부터 반환합니다. 시각이 같으면 서버 기록 ID로 정렬 순서를 고정합니다. 실제 종료 시각이 없는 과거 기록은 목록 뒤에 `finishedAt: null`로 표시됩니다.
+
+## 기본 성장 분석 조회
+
+`GET /analysis/growth`는 Bearer 토큰에 해당하는 계정의 최근 비교 가능한 러닝 최대 5건을 조회합니다. `status`는 `insufficient_data`(0~1건), `comparison`(2건), `trend`(3~5건)입니다. 응답은 비교 기간 `from`·`to`, 최신순 `runIds`, 평균 페이스 `averagePace`, 페이스 변동 `paceVariation`, 후반 감속 `lateSlowdown`과 반복된 속도 변화 `repeatedSpeedChanges`를 포함합니다. 각 지표는 사용한 기록 수를 반환하고, 비교할 수 없는 값은 `null`입니다.
+
+조회 시 최신 저장 기록과 구간을 기준으로 계산합니다. OpenAI 호출 없이 사용할 수 있으며 인증되지 않은 호출은 `401`입니다.
 
 ## 주간·월간 러닝 통계
 
