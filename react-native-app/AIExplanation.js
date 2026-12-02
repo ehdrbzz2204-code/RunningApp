@@ -33,9 +33,23 @@ function evidenceFor(id, analysis) {
   return null;
 }
 
-export default function AIExplanation({ path, token, analysis }) {
+function missionFocusFor(id, analysis) {
+  const event = analysis.speedChanges?.find(item => item.id === id);
+  if (id === "late-slowdown") return "초반은 편한 페이스로 시작하고 후반까지 일정하게 유지하기";
+  if (event?.type === "acceleration" || id === "repeated-acceleration" || id === "pace-variation") {
+    return "초반과 중반에는 속도를 갑자기 올리지 않고 일정한 리듬 유지하기";
+  }
+  if (event?.type === "deceleration" || id === "repeated-deceleration") {
+    return "초반부터 끝까지 유지할 수 있는 편한 페이스로 시작하기";
+  }
+  if (id === "average-pace") return "출발 직후 속도를 서두르지 않고 편한 리듬 찾기";
+  return null;
+}
+
+export default function AIExplanation({ path, token, analysis, onApplyFocus }) {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
   const pending = useRef(false);
   const current = result?.analysis ?? analysis;
   const explanation = result?.explanation ?? analysis.aiExplanation;
@@ -64,12 +78,26 @@ export default function AIExplanation({ path, token, analysis }) {
 
   if (explanation?.status === "ready") {
     const evidence = evidenceFor(explanation.featureId, current);
+    const focus = missionFocusFor(explanation.featureId, current);
     return (
       <View style={{ backgroundColor: "white", borderRadius: 12, padding: 12, gap: 6 }}>
         <T bold>AI 추가 설명</T>
         {evidence && <T size={13} color={muted}>{evidence}</T>}
         <T bold>다음 러닝에서</T>
         <T>{explanation.explanation}</T>
+        {focus && onApplyFocus && (
+          <Btn light disabled={applying} onPress={async () => {
+            setApplying(true);
+            try {
+              await onApplyFocus(focus);
+              Alert.alert("다음 미션에 적용했어요", focus);
+            } catch {
+              Alert.alert("저장하지 못했어요", "잠시 후 다시 시도해 주세요.");
+            } finally {
+              setApplying(false);
+            }
+          }}>다음 미션에 적용</Btn>
+        )}
       </View>
     );
   }

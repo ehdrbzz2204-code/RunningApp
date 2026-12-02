@@ -18,7 +18,7 @@ function Comparison({ label, metric, format }) {
   );
 }
 
-export default function GrowthAnalysis({ token, refreshKey }) {
+export default function GrowthAnalysis({ token, refreshKey, onApplyFocus }) {
   const [state, setState] = useState(null);
   const [retry, setRetry] = useState(0);
 
@@ -66,7 +66,7 @@ export default function GrowthAnalysis({ token, refreshKey }) {
         </>
       )}
       {growth && growth.status !== "insufficient_data" && (
-        <AIExplanation key={JSON.stringify(growth)} path="/analysis/growth" token={token} analysis={growth} />
+        <AIExplanation key={JSON.stringify(growth)} path="/analysis/growth" token={token} analysis={growth} onApplyFocus={onApplyFocus} />
       )}
     </Card>
   );
