@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { clock, dayKey, request } from "./api";
 import { Btn, Card, T, mist, muted } from "./ui";
+import AIExplanation from "./AIExplanation";
 
 const paceLabel = (value) => `${clock(Math.round(value))}/km`;
 const percentLabel = (value) => `${(value * 100).toFixed(1)}%`;
@@ -63,6 +64,9 @@ export default function GrowthAnalysis({ token, refreshKey }) {
             </View>
           )}
         </>
+      )}
+      {growth && growth.status !== "insufficient_data" && (
+        <AIExplanation key={JSON.stringify(growth)} path="/analysis/growth" token={token} cached={growth.aiExplanation} />
       )}
     </Card>
   );

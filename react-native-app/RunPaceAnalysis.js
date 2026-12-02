@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { clock, km, pace, request } from "./api";
 import { Btn, Card, T, ink, mist, muted } from "./ui";
+import AIExplanation from "./AIExplanation";
 
 const pageSize = 12;
 const chartHeight = 126;
@@ -223,6 +224,9 @@ export default function RunPaceAnalysis({ runId, token, localSegments, localCade
           <Btn light onPress={() => setRetry(retry + 1)}>다시 시도</Btn>
         </>
       ) : canLoad && !analysis && <T color={muted}>구간 분석을 불러오는 중이에요.</T>}
+      {canLoad && !showCadence && analysis?.status === "ready" && (changes.length > 0 || late?.slowedDown) && (
+        <AIExplanation key={runId} path={`/runs/${encodeURIComponent(runId)}/analysis`} token={token} cached={analysis.aiExplanation} />
+      )}
     </Card>
   );
 }
