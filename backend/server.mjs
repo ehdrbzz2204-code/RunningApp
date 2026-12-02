@@ -8,6 +8,7 @@ import { assessmentRequirements, normalizeGoal, summarizeAssessment } from "./ru
 import { createStorage } from "./storage.mjs";
 import { createMissionService } from "./mission-service.mjs";
 import { createRunHistory, normalizeFinishedAt, readHistoryQuery, readStatsQuery } from "./run-history.mjs";
+import { createRunSegments, maxSegmentBodyBytes, normalizeRunSegments } from "./run-segments.mjs";
 
 const devTokens = new Map(Object.entries(JSON.parse(process.env.RUN_API_TOKENS ?? "{}")));
 if ([...devTokens].some(([token, user]) =>
@@ -24,6 +25,7 @@ const db = new DatabaseSync(databasePath);
 const storage = createStorage(db);
 const missions = createMissionService(db, storage);
 const runHistory = createRunHistory(db);
+const runSegments = createRunSegments(db);
 const auth = createAuth(createAuthStorage(db));
 
 function reply(response, status, body) {
@@ -34,12 +36,12 @@ function reply(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
-async function readJson(request) {
+async function readJson(request, maxBytes) {
   let size = 0;
   const chunks = [];
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 8192) {
+    if (size > maxBytes) {
       request.resume();
       throw Object.assign(new Error("payload_too_large"), { status: 413 });
     }
@@ -64,8 +66,8 @@ function normalizeRun(input) {
   return timestamp === null ? null : { ...run, finishedAt: timestamp };
 }
 
-function withJsonBody(normalize, invalidError, handle) {
-  return async (request, response, userId) => {
+function withJsonBody(normalize, invalidError, handle, maxBytes = 8192) {
+  return async (request, response, userId, routeParameter) => {
     if (!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] ?? "")) {
       reply(response, 415, { error: "expected_json" });
       return;
@@ -73,7 +75,7 @@ function withJsonBody(normalize, invalidError, handle) {
 
     let body;
     try {
-      body = normalize(await readJson(request));
+      body = normalize(await readJson(request, maxBytes));
     } catch (error) {
       reply(response, error.status ?? 400, {
         error: error.status === 413 ? "payload_too_large" : invalidError,
@@ -84,7 +86,7 @@ function withJsonBody(normalize, invalidError, handle) {
       reply(response, 400, { error: invalidError });
       return;
     }
-    await handle(response, userId, body);
+    await handle(response, userId, body, routeParameter);
   };
 }
 
@@ -208,6 +210,11 @@ const routes = new Map([
   })],
 ]);
 
+const uploadRunSegments = withJsonBody(normalizeRunSegments, "invalid_run_segments", (response, userId, body, runId) => {
+  const result = runSegments.save(userId, runId, body);
+  reply(response, result.status, result.body);
+}, maxSegmentBodyBytes);
+
 const server = createServer(async (request, response) => {
   const path = request.url.split("?", 1)[0];
   const target = request.method === "GET" && (path === "/runs" || path === "/stats")
@@ -215,8 +222,9 @@ const server = createServer(async (request, response) => {
     : request.url;
   const route = `${request.method} ${target}`;
   const publicHandler = publicRoutes.get(route);
+  const segmentRunId = /^PUT \/runs\/([a-zA-Z0-9_-]{1,128})\/segments$/.exec(route)?.[1];
   const handle = routes.get(route);
-  if (!publicHandler && !handle) {
+  if (!publicHandler && !handle && !segmentRunId) {
     reply(response, 404, { error: "not_found" });
     return;
   }
@@ -230,6 +238,10 @@ const server = createServer(async (request, response) => {
     const userId = sessionUser?.id ?? devTokens.get(token);
     if (!userId) {
       reply(response, 401, { error: "unauthorized" });
+      return;
+    }
+    if (segmentRunId) {
+      await uploadRunSegments(request, response, userId, segmentRunId);
       return;
     }
     await handle(request, response, userId, sessionUser, token);

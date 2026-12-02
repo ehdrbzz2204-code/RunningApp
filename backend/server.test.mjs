@@ -90,6 +90,68 @@ test("run uploads are isolated by user and idempotent across restarts", async ()
   });
 });
 
+test("segment uploads verify ownership and preserve the first upload across retries and restarts", async () => {
+  await withServer(async ({ request, upload, restart, databasePath }) => {
+    const summary = { ...run, distanceMeters: 115, movingSeconds: 38 };
+    const { id } = await (await upload(token, summary)).json();
+    // Simulate a database with an existing run from before segment storage.
+    const oldDb = new DatabaseSync(databasePath);
+    try {
+      oldDb.exec("DROP TABLE run_segments");
+    } finally {
+      oldDb.close();
+    }
+    await restart();
+    const history = await (await request("/runs", token)).json();
+    assert.equal(history.items[0].id, id);
+    const path = `/runs/${id}/segments`;
+    const segments = [
+      { startDistanceMeters: 0, endDistanceMeters: 100, movingSeconds: 34, valid: true },
+      { startDistanceMeters: 100, endDistanceMeters: 115.3, movingSeconds: 4.7, valid: false },
+    ];
+    const body = { clientRunId: run.clientRunId, segments };
+    const put = (payload = body, bearer = token) => request(path, bearer, "PUT", payload);
+    assert.equal((await put(body, "bad")).status, 401);
+    assert.equal((await put(body, otherToken)).status, 404);
+    assert.equal((await request("/runs/missing/segments", token, "PUT", body)).status, 404);
+    assert.equal((await put({ ...body, clientRunId: "other" })).status, 409);
+
+    for (const invalid of [
+      [], [null], segments.toReversed(),
+      [segments[0], { ...segments[1], startDistanceMeters: 99 }],
+      [{ ...segments[0], endDistanceMeters: 116 }],
+      [{ ...segments[0], movingSeconds: 39 }],
+      [{ ...segments[0], movingSeconds: 0 }],
+      [{ ...segments[0], valid: "true" }],
+      Array(1001).fill(segments[0]),
+    ]) {
+      const rejected = await put({ ...body, segments: invalid });
+      assert.equal(rejected.status, 400);
+      assert.deepEqual(await rejected.json(), { error: "invalid_run_segments" });
+    }
+    assert.equal((await put({ ...body, padding: "x".repeat(128 * 1024) })).status, 413);
+    assert.equal((await upload(token, { ...summary, padding: "x".repeat(8192) })).status, 413);
+
+    const results = await Promise.all([put(), put(), put()]);
+    assert.deepEqual(results.map((response) => response.status).sort(), [200, 200, 201]);
+    assert.deepEqual(await results[0].json(), { runId: id, clientRunId: run.clientRunId, segmentCount: 2 });
+    const conflict = await put({ ...body, segments: [segments[0]] });
+    assert.equal(conflict.status, 409);
+    assert.deepEqual(await conflict.json(), { error: "run_segments_conflict" });
+    await restart();
+    assert.equal((await put()).status, 200);
+    const db = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      const saved = db.prepare("SELECT run_id, payload FROM run_segments").all();
+      assert.equal(saved.length, 1);
+      assert.equal(saved[0].run_id, id);
+      assert.deepEqual(JSON.parse(saved[0].payload), segments);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 test("assessment counts the first three qualifying runs once and uses distance-weighted pace", async () => {
   await withServer(async ({ request, upload }) => {
     const assessment = async (bearer = token) => {
