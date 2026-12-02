@@ -66,7 +66,7 @@ export default function GrowthAnalysis({ token, refreshKey }) {
         </>
       )}
       {growth && growth.status !== "insufficient_data" && (
-        <AIExplanation key={JSON.stringify(growth)} path="/analysis/growth" token={token} cached={growth.aiExplanation} />
+        <AIExplanation key={JSON.stringify(growth)} path="/analysis/growth" token={token} analysis={growth} />
       )}
     </Card>
   );

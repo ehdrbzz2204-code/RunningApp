@@ -2,22 +2,53 @@ import React, { useRef, useState } from "react";
 import { Alert, View } from "react-native";
 import { request } from "./api";
 import { Btn, T, muted } from "./ui";
+import { clock, km } from "./api";
 
-export default function AIExplanation({ path, token, cached }) {
+function paceLabel(seconds) {
+  return `${clock(Math.round(seconds))}/km`;
+}
+
+function evidenceFor(id, analysis) {
+  const event = analysis.speedChanges?.find(item => item.id === id);
+  if (event) {
+    return `${km(event.startDistanceMeters)}–${km(event.endDistanceMeters)}km · ${paceLabel(1000 / event.baselineSpeedMetersPerSecond)} → ${paceLabel(1000 / event.averageSpeedMetersPerSecond)}`;
+  }
+  if (id === "late-slowdown" && analysis.latePace) {
+    const { earlyPaceSecondsPerKm, latePaceSecondsPerKm } = analysis.latePace;
+    return `초반 ${paceLabel(earlyPaceSecondsPerKm)} → 후반 ${paceLabel(latePaceSecondsPerKm)}`;
+  }
+  const metrics = {
+    "average-pace": ["평균 페이스", analysis.averagePace],
+    "pace-variation": ["구간 페이스 변동", analysis.paceVariation],
+    "late-slowdown": ["후반 페이스 변화", analysis.lateSlowdown],
+  };
+  const [label, metric] = metrics[id] ?? [];
+  if (metric?.change != null) {
+    const format = id === "average-pace" ? paceLabel : value => `${(value * 100).toFixed(1)}%`;
+    return `${label} · ${format(metric.baseline)} → ${format(metric.latest)}`;
+  }
+  const repeated = analysis.repeatedSpeedChanges;
+  const pattern = repeated?.patterns.find(item => `repeated-${item.type}` === id);
+  if (pattern) return `${pattern.type === "acceleration" ? "급가속" : "급감속"} · ${repeated.usedRunCount}건 중 ${pattern.runIds.length}건`;
+  return null;
+}
+
+export default function AIExplanation({ path, token, analysis }) {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const pending = useRef(false);
-  const explanation = result ?? cached;
+  const current = result?.analysis ?? analysis;
+  const explanation = result?.explanation ?? analysis.aiExplanation;
 
   async function generate() {
     if (pending.current) return;
     pending.current = true;
     setLoading(true);
     try {
-      const analysis = await request(path, token, undefined, "POST");
-      setResult(analysis.aiExplanation ?? { status: "failed" });
+      const generated = await request(path, token, undefined, "POST");
+      setResult({ analysis: generated, explanation: generated.aiExplanation ?? { status: "failed" } });
     } catch (error) {
-      setResult({ status: "unavailable", reason: error.status === 429 ? "request_limit" : "network_error" });
+      setResult({ explanation: { status: "unavailable", reason: error.status === 429 ? "request_limit" : "network_error" } });
     } finally {
       pending.current = false;
       setLoading(false);
@@ -32,7 +63,15 @@ export default function AIExplanation({ path, token, cached }) {
   }
 
   if (explanation?.status === "ready") {
-    return <View style={{ gap: 4 }}><T bold>AI 추가 설명</T><T>{explanation.explanation}</T></View>;
+    const evidence = evidenceFor(explanation.featureId, current);
+    return (
+      <View style={{ backgroundColor: "white", borderRadius: 12, padding: 12, gap: 6 }}>
+        <T bold>AI 추가 설명</T>
+        {evidence && <T size={13} color={muted}>{evidence}</T>}
+        <T bold>다음 러닝에서</T>
+        <T>{explanation.explanation}</T>
+      </View>
+    );
   }
   if (explanation?.status === "no_features") {
     return <T color={muted}>추가로 설명할 변화가 없어요.</T>;

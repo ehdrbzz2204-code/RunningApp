@@ -225,7 +225,7 @@ export default function RunPaceAnalysis({ runId, token, localSegments, localCade
         </>
       ) : canLoad && !analysis && <T color={muted}>구간 분석을 불러오는 중이에요.</T>}
       {canLoad && !showCadence && analysis?.status === "ready" && (changes.length > 0 || late?.slowedDown) && (
-        <AIExplanation key={runId} path={`/runs/${encodeURIComponent(runId)}/analysis`} token={token} cached={analysis.aiExplanation} />
+        <AIExplanation key={runId} path={`/runs/${encodeURIComponent(runId)}/analysis`} token={token} analysis={analysis} />
       )}
     </Card>
   );
