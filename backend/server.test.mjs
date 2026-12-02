@@ -90,6 +90,31 @@ test("run uploads are isolated by user and idempotent across restarts", async ()
   });
 });
 
+test("new runs require 100 meters and previously saved short runs remain replayable", async () => {
+  await withServer(async ({ request, upload, databasePath }) => {
+    for (const distanceMeters of [0, 99]) {
+      const response = await upload(token, { ...run, type: "free", distanceMeters });
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { error: "run_too_short" });
+    }
+    assert.equal((await upload(token, { ...run, type: "free", distanceMeters: 100 })).status, 201);
+
+    const legacy = { ...run, clientRunId: "legacy-short", distanceMeters: 0, missionId: null };
+    const db = new DatabaseSync(databasePath);
+    try {
+      db.prepare("INSERT INTO runs (id, user_id, client_run_id, payload) VALUES (?, ?, ?, ?)")
+        .run("legacy-id", "one", legacy.clientRunId, JSON.stringify(legacy));
+    } finally {
+      db.close();
+    }
+    const replay = await upload(token, legacy);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).id, "legacy-id");
+    const history = await (await request("/runs", token)).json();
+    assert.deepEqual(history.items.map((item) => item.distanceMeters).sort((a, b) => a - b), [0, 100]);
+  });
+});
+
 test("segment uploads verify ownership and preserve the first upload across retries and restarts", async () => {
   await withServer(async ({ request, upload, restart, databasePath }) => {
     const summary = { ...run, distanceMeters: 115, movingSeconds: 38 };
@@ -321,7 +346,10 @@ test("mission results use the original conditions and apply only once after retr
 
     assert.equal((await start(token, second.id)).status, 200);
     await request("/goals/active", token, "PUT", { ...goal, targetDistanceMeters: 8000 });
-    const failedRun = { ...missionRun, clientRunId: "late-mission", missionId: second.id, distanceMeters: 0 };
+    const failedRun = { ...missionRun, clientRunId: "late-mission", missionId: second.id, distanceMeters: 100 };
+    const shortMission = await upload(token, { ...failedRun, distanceMeters: 99 });
+    assert.equal(shortMission.status, 400);
+    assert.deepEqual(await shortMission.json(), { error: "run_too_short" });
     const late = await upload(token, failedRun);
     assert.equal(late.status, 201);
     assert.equal((await late.json()).missionResult.outcome, "failed");
@@ -507,7 +535,7 @@ test("next recommendations differ after successful and unsuccessful mission stre
           type: "mission",
           missionId: mission.id,
           clientRunId: `mission-${date}`,
-          distanceMeters: succeeds ? mission.targetDistanceMeters : 0,
+          distanceMeters: succeeds ? mission.targetDistanceMeters : 100,
           movingSeconds: Math.floor(mission.targetDistanceMeters * mission.recommendedPaceSecondsPerKm / 1000),
         });
         assert.equal(response.status, 201);
