@@ -29,22 +29,23 @@ export const read = async (key, fallback) =>
   JSON.parse(await Storage.getItem(key)) ?? fallback;
 export const write = (key, value) =>
   Storage.setItem(key, JSON.stringify(value));
-export async function dashboard(session) {
+export async function dashboard(session, onlyRunId) {
   const {
     accessToken: t,
     user: { id },
   } = session;
   const queueKey = "queue:" + id;
   let queue = await read(queueKey, []);
-  while (queue.length) {
+  const pending = onlyRunId ? queue.filter(run => run.clientRunId === onlyRunId) : queue;
+  for (const run of pending) {
     try {
-      await request("/runs", t, queue[0]);
+      await request("/runs", t, run);
     } catch (error) {
       if (error.status !== 409 || error.code !== "mission_already_completed") throw error;
       // Keep the local attempt without retrying a mission the server has closed.
-      await write("closed-attempt:" + id + ":" + queue[0].clientRunId, queue[0]);
+      await write("closed-attempt:" + id + ":" + run.clientRunId, run);
     }
-    queue = queue.slice(1);
+    queue = queue.filter(item => item.clientRunId !== run.clientRunId);
     await write(queueKey, queue);
   }
   const [assessment, goal, offers] = await Promise.all([
