@@ -8,6 +8,12 @@ node backend/server.mjs
 
 서버는 저장소 루트에서 실행하며 `127.0.0.1:3000`에서 시작합니다.
 
+## 러닝 분석용 OpenAI 설정
+
+OpenAI 설명을 사용할 환경에서 서버 프로세스에 `OPENAI_API_KEY`와 `OPENAI_MODEL`을 설정합니다. 키는 서버의 비밀 환경변수에 보관하고, 모델은 해당 프로젝트에서 사용 가능하며 Responses API의 Structured Outputs를 지원하는 ID를 사용합니다. 로컬에서 `backend/.env.example`을 `backend/.env`로 복사해 설정했다면 `node --env-file=backend/.env backend/server.mjs`로 시작합니다.
+
+설명 모듈은 서버가 확인한 구간 변화나 성장 지표만 보내고 근거 ID와 한국어 한 문장을 반환합니다. GPS 좌표, 이메일, 사용자 및 러닝 ID는 보내지 않습니다. 기본 통계에는 API 키가 필요하지 않습니다. 이 모듈은 분석 생성 API에서 연결하며, 화면을 열거나 러닝을 저장하는 흐름에서 모델을 호출하지 않습니다.
+
 ## 가입과 로그인
 
 가입과 로그인은 `Content-Type: application/json`으로 이메일과 비밀번호를 보냅니다.
@@ -137,6 +143,12 @@ node backend/server.mjs
 `GET /analysis/growth`는 Bearer 토큰에 해당하는 계정의 최근 비교 가능한 러닝 최대 5건을 조회합니다. `status`는 `insufficient_data`(0~1건), `comparison`(2건), `trend`(3~5건)입니다. 응답은 비교 기간 `from`·`to`, 최신순 `runIds`, 평균 페이스 `averagePace`, 페이스 변동 `paceVariation`, 후반 감속 `lateSlowdown`과 반복된 속도 변화 `repeatedSpeedChanges`를 포함합니다. 각 지표는 사용한 기록 수를 반환하고, 비교할 수 없는 값은 `null`입니다.
 
 조회 시 최신 저장 기록과 구간을 기준으로 계산합니다. OpenAI 호출 없이 사용할 수 있으며 인증되지 않은 호출은 `401`입니다.
+
+### 선택형 AI 설명
+
+`POST /runs/:runId/analysis`와 `POST /analysis/growth`는 인증된 계정의 현재 분석을 기준으로 AI 설명을 요청합니다. 요청 본문은 필요하지 않습니다. 기본 통계와 함께 `aiExplanation`이 반환되며, 상태는 `ready`, `no_features`, `unavailable`, `failed` 중 하나입니다. 성공한 설명은 분석 입력과 모델 버전별로 저장되고, GET은 이미 저장된 설명만 함께 반환합니다. 새 입력에는 이전 설명을 적용하지 않습니다.
+
+캐시가 없는 생성 시도는 계정당 1분에 5회까지 허용하며, 한도에 도달하면 `429` 응답에도 기본 통계를 포함합니다. 모델 설정 누락이나 외부 API 오류에도 기본 통계를 반환합니다.
 
 ## 주간·월간 러닝 통계
 

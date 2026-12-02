@@ -57,6 +57,22 @@ function Screen() {
     [queue, outbox] = useState([]);
   const gate = useRef(false),
     syncing = useRef(false);
+  const [savedFocus, setSavedFocus] = useState(null);
+  const focusUserId = session?.user.id;
+  const missionFocus = savedFocus?.userId === focusUserId ? savedFocus?.text : null;
+  useEffect(() => {
+    if (!focusUserId) return;
+    let active = true;
+    read(`mission-focus:${focusUserId}`, null).then(text => {
+      if (active) setSavedFocus({ userId: focusUserId, text });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [focusUserId]);
+
+  async function saveMissionFocus(text) {
+    await write(`mission-focus:${focusUserId}`, text);
+    setSavedFocus({ userId: focusUserId, text });
+  }
   async function act(fn) {
     if (gate.current) return;
     gate.current = true;
@@ -209,6 +225,7 @@ function Screen() {
     track(r);
     finish(null);
     show("");
+    if (kind === "mission" && !base && missionFocus) await saveMissionFocus(null);
   }
   async function end() {
     const r = await pauseRun();
@@ -409,6 +426,7 @@ function Screen() {
               token={session.accessToken}
               localSegments={result.paceSegments}
               localCadence={result.payload.cadence}
+              onApplyFocus={saveMissionFocus}
               pending={Boolean(!pendingResult?.segmentUploadError && (!actual || pendingResult?.serverRunId))}
             />
           )}
@@ -582,6 +600,13 @@ function Screen() {
                           {mission.title}
                         </T>
                         <T>{mission.description}</T>
+                        {missionFocus && (
+                          <View style={{ backgroundColor: "white", borderRadius: 12, padding: 12, gap: 6 }}>
+                            <T bold>이번에 신경 쓸 점</T>
+                            <T>{missionFocus}</T>
+                            {button("조언 제거", () => saveMissionFocus(null), true)}
+                          </View>
+                        )}
                         {button("이 훈련을 미션으로 시작", () =>
                           begin("mission", mission),
                         )}
@@ -595,6 +620,7 @@ function Screen() {
                 history={d.history}
                 token={session.accessToken}
                 refreshKey={d.sync}
+                onApplyFocus={saveMissionFocus}
                 open={(r) => {
                   detail(r);
                   show("러닝 기록 상세");
@@ -701,7 +727,7 @@ function Screen() {
             <>
               {metric(record)}
               {record.missionResult && feedback(record.missionResult)}
-              <RunPaceAnalysis key={record.id} runId={record.id} token={session.accessToken} localCadence={record.cadence} />
+              <RunPaceAnalysis key={record.id} runId={record.id} token={session.accessToken} localCadence={record.cadence} onApplyFocus={saveMissionFocus} />
               {record.missionResult?.feedback?.nextHint && <T>{record.missionResult.feedback.nextHint}</T>}
             </>
           ) : modal === "오프라인 기록 및 동기화" ? (

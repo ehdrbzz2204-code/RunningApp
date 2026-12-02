@@ -10,6 +10,8 @@ import { createMissionService } from "./mission-service.mjs";
 import { createRunHistory, normalizeFinishedAt, readHistoryQuery, readStatsQuery } from "./run-history.mjs";
 import { createRunSegments, maxSegmentBodyBytes, normalizeRunSegments } from "./run-segments.mjs";
 import { normalizeCadence } from "./cadence.mjs";
+import { createAnalysisCache } from "./analysis-cache.mjs";
+import { createOpenAIRunningAnalysis } from "./openai-running-analysis.mjs";
 
 const devTokens = new Map(Object.entries(JSON.parse(process.env.RUN_API_TOKENS ?? "{}")));
 if ([...devTokens].some(([token, user]) =>
@@ -28,6 +30,38 @@ const missions = createMissionService(db, storage);
 const runSegments = createRunSegments(db);
 const runHistory = createRunHistory(db);
 const auth = createAuth(createAuthStorage(db));
+const analysisCache = createAnalysisCache(db);
+const openAIAnalysis = createOpenAIRunningAnalysis();
+const analysisVersion = `2:${process.env.OPENAI_MODEL?.trim() ?? ""}`;
+const generationAttempts = new Map();
+const generationLimit = 5;
+const generationWindowMs = 60_000;
+let generationWindow = performance.now();
+
+async function replyWithAnalysis(response, method, userId, target, analysis, explain) {
+  const key = { userId, target, version: analysisVersion, input: analysis };
+  if (method === "GET") {
+    const cached = analysisCache.get(key);
+    reply(response, 200, cached ? { ...analysis, aiExplanation: cached.result } : analysis);
+    return;
+  }
+  if (analysis.status === "insufficient_data") {
+    reply(response, 200, { ...analysis, aiExplanation: { status: "no_features" } });
+    return;
+  }
+  const { result } = await analysisCache.getOrGenerate(key, () => {
+    const now = performance.now();
+    if (now - generationWindow >= generationWindowMs) {
+      generationAttempts.clear();
+      generationWindow = now;
+    }
+    const count = generationAttempts.get(userId) ?? 0;
+    if (count >= generationLimit) return { status: "unavailable", reason: "request_limit" };
+    generationAttempts.set(userId, count + 1);
+    return explain(analysis);
+  });
+  reply(response, result.reason === "request_limit" ? 429 : 200, { ...analysis, aiExplanation: result });
+}
 
 function reply(response, status, body) {
   response.writeHead(status, {
@@ -159,9 +193,8 @@ const routes = new Map([
     }
     reply(response, 200, runHistory.stats(userId, query));
   }],
-  ["GET /analysis/growth", (_request, response, userId) => {
-    reply(response, 200, runHistory.growth(userId));
-  }],
+  ...["GET", "POST"].map(method => [`${method} /analysis/growth`, (_request, response, userId) =>
+    replyWithAnalysis(response, method, userId, "growth", runHistory.growth(userId), openAIAnalysis.explainGrowth)]),
   ["POST /missions/recommend", withJsonBody((input) => {
     const date = input?.date;
     if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
@@ -236,7 +269,7 @@ const server = createServer(async (request, response) => {
   const route = `${request.method} ${target}`;
   const publicHandler = publicRoutes.get(route);
   const segmentRunId = /^PUT \/runs\/([a-zA-Z0-9_-]{1,128})\/segments$/.exec(route)?.[1];
-  const analysisRunId = /^GET \/runs\/([a-zA-Z0-9_-]{1,128})\/analysis$/.exec(route)?.[1];
+  const analysisRunId = /^(?:GET|POST) \/runs\/([a-zA-Z0-9_-]{1,128})\/analysis$/.exec(route)?.[1];
   const handle = routes.get(route);
   if (!publicHandler && !handle && !segmentRunId && !analysisRunId) {
     reply(response, 404, { error: "not_found" });
@@ -261,7 +294,7 @@ const server = createServer(async (request, response) => {
     if (analysisRunId) {
       const analysis = runSegments.analyze(userId, analysisRunId);
       if (!analysis) reply(response, 404, { error: "not_found" });
-      else reply(response, 200, analysis);
+      else await replyWithAnalysis(response, request.method, userId, `run:${analysisRunId}`, analysis, openAIAnalysis.explainSegments);
       return;
     }
     await handle(request, response, userId, sessionUser, token);

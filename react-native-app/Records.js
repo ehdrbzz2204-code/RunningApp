@@ -14,7 +14,7 @@ export function weekStart() {
   const t = Date.parse(dayKey());
   return t - ((new Date(t).getUTCDay() + 6) % 7) * DAY;
 }
-export default function Records({ history, open, token, refreshKey }) {
+export default function Records({ history, open, token, refreshKey, onApplyFocus }) {
   const [monthly, mode] = useState(false),
     [offset, move] = useState(0),
     [selected, select] = useState(null);
@@ -147,7 +147,7 @@ export default function Records({ history, open, token, refreshKey }) {
       <Btn light onPress={() => setShowGrowth(!showGrowth)}>
         {showGrowth ? "성장 분석 접기" : "성장 분석 확인하기"}
       </Btn>
-      {showGrowth && <GrowthAnalysis token={token} refreshKey={refreshKey} />}
+      {showGrowth && <GrowthAnalysis token={token} refreshKey={refreshKey} onApplyFocus={onApplyFocus} />}
       <T size={21} bold>
         {selected || "최근 활동"}
       </T>

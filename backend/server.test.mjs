@@ -14,20 +14,31 @@ const token = "a".repeat(32);
 const otherToken = "b".repeat(32);
 const run = { clientRunId: "test-1", distanceMeters: 3000, movingSeconds: 1260, type: "assessment" };
 
-async function withServer(check, { enableDevTokens = true } = {}) {
+async function withServer(check, { enableDevTokens = true, mockAI = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "running-api-"));
   const databasePath = join(directory, "runs.db");
   let processHandle;
   let endpoint;
 
   async function start() {
-    processHandle = spawn(process.execPath, ["backend/server.mjs"], {
+    const mock = `globalThis.fetch = async (url, request) => {
+      if (url !== 'https://api.openai.com/v1/responses') throw Error('Unexpected outbound request');
+      const body = JSON.parse(request.body);
+      const featureId = body.text.format.schema.properties.featureId.enum[0];
+      return Response.json({ status: 'completed', output: [{ type: 'message', content: [{
+        type: 'output_text', text: JSON.stringify({ featureId, explanation: '페이스가 달라졌어요.' })
+      }] }] });
+    };`;
+    const setup = mockAI ? ["--import", `data:text/javascript,${encodeURIComponent(mock)}`] : [];
+    processHandle = spawn(process.execPath, [...setup, "backend/server.mjs"], {
       env: {
         ...process.env,
         PORT: "0",
         RUN_DB_PATH: databasePath,
         RUN_API_TOKENS: JSON.stringify(enableDevTokens ? { [token]: "one", [otherToken]: "two" } : {}),
         NODE_ENV: "test",
+        OPENAI_API_KEY: mockAI ? "mock-key" : "",
+        OPENAI_MODEL: mockAI ? "mock-model" : "",
       },
       stdio: ["ignore", "pipe", "inherit"],
     });
@@ -308,6 +319,59 @@ test("a GPS fixture survives interrupted sync and feeds both analysis endpoints"
     assert.equal(growth.paceVariation.usedRunCount, 1);
     assert.equal((await request(path, otherToken)).status, 404);
   });
+});
+
+test("segment explanation requires ownership and POST, then survives restart in cache", async () => {
+  await withServer(async ({ request, upload, restart }) => {
+    const { id } = await (await upload(token, { ...run, distanceMeters: 600, movingSeconds: 240 })).json();
+    const path = `/runs/${id}/analysis`;
+    assert.equal((await request(path, otherToken, "POST")).status, 404);
+    assert.equal((await request(path, null, "POST")).status, 401);
+    assert.equal((await (await request(path, token, "POST")).json()).aiExplanation.status, "no_features");
+    const segments = [40, 40, 30, 30, 45, 45].map((movingSeconds, index) => ({
+      startDistanceMeters: index * 100, endDistanceMeters: (index + 1) * 100, movingSeconds, valid: true,
+    }));
+    assert.equal((await request(`/runs/${id}/segments`, token, "PUT", { clientRunId: run.clientRunId, segments })).status, 201);
+    assert.equal((await (await request(path, token)).json()).aiExplanation, undefined);
+    const generated = await (await request(path, token, "POST")).json();
+    assert.equal(generated.aiExplanation.status, "ready");
+    assert.equal(generated.validSegmentCount, 6);
+    await restart();
+    assert.deepEqual((await (await request(path, token)).json()).aiExplanation, generated.aiExplanation);
+  }, { mockAI: true });
+});
+
+test("growth explanation cache expires when the comparison set changes", async () => {
+  await withServer(async ({ request, upload }) => {
+    const path = "/analysis/growth";
+    assert.equal((await request(path, null, "POST")).status, 401);
+    const add = (day, movingSeconds, bearer = token) => upload(bearer, {
+      ...run, type: "free", clientRunId: `ai-growth-${day}`, movingSeconds,
+      finishedAt: `2026-11-${day}T00:00:00Z`,
+    });
+    await add(20, 1260);
+    assert.equal((await (await request(path, token, "POST")).json()).aiExplanation.status, "no_features");
+    await add(21, 1200);
+    const first = await (await request(path, token, "POST")).json();
+    assert.equal(first.aiExplanation.status, "ready");
+    assert.deepEqual((await (await request(path, token)).json()).aiExplanation, first.aiExplanation);
+    assert.equal((await (await request(path, otherToken)).json()).aiExplanation, undefined);
+    await add(22, 1140);
+    const updated = await (await request(path, token)).json();
+    assert.equal(updated.status, "trend");
+    assert.equal(updated.aiExplanation, undefined);
+    assert.equal((await (await request(path, token, "POST")).json()).aiExplanation.status, "ready");
+    for (const day of [23, 24, 25]) {
+      await add(day, 1140 - day * 5);
+      assert.equal((await request(path, token, "POST")).status, 200);
+    }
+    await add(26, 1000);
+    const limited = await request(path, token, "POST");
+    assert.equal(limited.status, 429);
+    const body = await limited.json();
+    assert.equal(body.aiExplanation.reason, "request_limit");
+    assert.equal(body.runIds.length, 5);
+  }, { mockAI: true });
 });
 
 test("assessment counts the first three qualifying runs once and uses distance-weighted pace", async () => {
