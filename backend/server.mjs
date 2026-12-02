@@ -183,6 +183,10 @@ const routes = new Map([
     response.writeHead(204, { "Cache-Control": "no-store" }).end();
   }],
   ["POST /runs", withJsonBody(normalizeRun, "invalid_run", (response, userId, run) => {
+    if (run.distanceMeters < 100 && !storage.hasRun(userId, run.clientRunId)) {
+      reply(response, 400, { error: "run_too_short" });
+      return;
+    }
     if (run.type === "mission") {
       const saved = missions.saveRun(userId, run);
       reply(response, saved.created ? 201 : 200, { ...saved.run, missionResult: saved.missionResult });

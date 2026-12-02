@@ -43,7 +43,7 @@ node backend/server.mjs
 | 요청 필드 | 타입 | 제약 |
 | --- | --- | --- |
 | `clientRunId` | 문자열 | 필수. 러닝마다 앱에서 발급한 고유 ID. 영문자, 숫자, `_`, `-`로 구성된 1~128자. UUID 권장. |
-| `distanceMeters` | 정수 | 필수. 미터 단위, 0 이상. |
+| `distanceMeters` | 정수 | 필수. 신규 기록은 미터 단위로 100 이상. |
 | `movingSeconds` | 정수 | 필수. 초 단위, 1 이상. |
 | `type` | 문자열 | 필수. `free`, `assessment` 또는 `mission`. |
 | `missionId` | 문자열 또는 null | `mission`이면 서버에서 시작한 미션의 ID가 필수입니다. 그 외에는 생략하거나 `null`을 보냅니다. |
@@ -78,6 +78,7 @@ node backend/server.mjs
 | `201 Created` | 새 기록 저장 | 서버 `id`를 저장하고 전송 대기를 해제합니다. |
 | `200 OK` | 동일 기록 재전송. 최초 응답과 같은 서버 `id`를 반환합니다. | 전송 대기를 해제합니다. |
 | `400 Bad Request` | `invalid_run` | 입력값을 확인합니다. |
+| `400 Bad Request` | `run_too_short`. 신규 러닝이 100m 미만인 경우입니다. | 기록을 저장하지 않고 자동 재전송을 중단합니다. |
 | `401 Unauthorized` | `unauthorized` | 유효한 인증으로 다시 시도합니다. |
 | `409 Conflict` | `client_run_id_conflict`. 같은 사용자의 같은 ID에 다른 값이 들어온 경우로 기존 기록을 유지합니다. | 자동 재시도를 중단하고 충돌을 확인합니다. |
 | `413 Content Too Large` | `payload_too_large`. 본문 최대 8,192바이트. | 요청 크기를 확인합니다. |

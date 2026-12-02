@@ -89,6 +89,9 @@ export function createStorage(db) {
   }
 
   return {
+    hasRun(userId, clientRunId) {
+      return Boolean(findRun.get(userId, clientRunId));
+    },
     saveRun(userId, run) {
       const payload = JSON.stringify(run);
       const result = insertRun.run(randomUUID(), userId, run.clientRunId, payload);

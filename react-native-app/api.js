@@ -41,9 +41,12 @@ export async function dashboard(session, onlyRunId) {
     try {
       await request("/runs", t, run);
     } catch (error) {
-      if (error.status !== 409 || error.code !== "mission_already_completed") throw error;
-      // Keep the local attempt without retrying a mission the server has closed.
-      await write("closed-attempt:" + id + ":" + run.clientRunId, run);
+      if (error.status === 409 && error.code === "mission_already_completed") {
+        // Keep the local attempt without retrying a mission the server has closed.
+        await write("closed-attempt:" + id + ":" + run.clientRunId, run);
+      } else if (error.status !== 400 || error.code !== "run_too_short") {
+        throw error;
+      }
     }
     queue = queue.filter(item => item.clientRunId !== run.clientRunId);
     await write(queueKey, queue);

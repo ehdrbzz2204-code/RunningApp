@@ -203,13 +203,21 @@ function Screen() {
   async function end() {
     const r = await pauseRun();
     if (!r) return;
+    const distance = r.meters - r.baseMeters;
     const payload = {
       clientRunId: r.id,
       type: r.type,
-      distanceMeters: Math.max(0, Math.round(r.meters - r.baseMeters)),
+      distanceMeters: Math.max(0, Math.round(distance)),
       movingSeconds: Math.max(1, Math.floor((r.elapsedMs - r.baseMs) / 1000)),
       finishedAt: new Date().toISOString(),
     };
+    if (distance < 100) {
+      await write("active-run", null);
+      track(null);
+      finish({ r, payload, tooShort: true });
+      show("");
+      return;
+    }
     if (r.mission) payload.missionId = r.mission.id;
     const key = "queue:" + session.user.id;
     while (syncing.current)
@@ -253,7 +261,7 @@ function Screen() {
       r.missionResult?.outcome === "success",
   );
   const actual =
-    result &&
+    result && !result.tooShort &&
     d.history.find((r) => r.clientRunId === result.payload.clientRunId);
   const week = d.history.filter(
     (r) => r.finishedAt && Date.parse(dayKey(r.finishedAt)) >= weekStart(),
@@ -373,11 +381,11 @@ function Screen() {
           <T size={28} bold>
             러닝을 마쳤어요
           </T>
-          <Card color={mist}>{metric(result.payload)}</Card>
+          {!result.tooShort && <Card color={mist}>{metric(result.payload)}</Card>}
           {actual?.missionResult && (
             <Card>{feedback(actual.missionResult)}</Card>
           )}
-          {result.payload.type === "assessment" && (
+          {!result.tooShort && result.payload.type === "assessment" && (
             <T>
               {result.payload.distanceMeters >= 2000
                 ? "2km 완주 조건을 충족했어요."
@@ -385,7 +393,8 @@ function Screen() {
               　{count}/3회
             </T>
           )}
-          <T>{actual ? "서버 저장 완료" : "기기에 저장됨 · 전송 대기"}</T>
+          <T>{result.tooShort ? "100m 미만이라 기록이 저장되지 않았어요." :
+            actual ? "서버 저장 완료" : "기기에 저장됨 · 전송 대기"}</T>
           {queue.some(item => item.clientRunId === result.payload.clientRunId) && (
             <>
               {!!error && <T>{error}</T>}
