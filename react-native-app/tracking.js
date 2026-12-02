@@ -42,6 +42,7 @@ Tasks.defineTask(TASK, ({ data, error }) =>
         (delta < 2 || delta / ((loc.timestamp - r.lastTime) / 1000) > 12)
       )
         continue;
+      if (r.last) r.currentPaceSeconds = Math.round((loc.timestamp - r.lastTime) / delta);
       r.meters += delta;
       r.last = point;
       r.lastTime = loc.timestamp;
@@ -68,6 +69,7 @@ export async function startRun(userId, type, mission, base) {
     write("active-run", {
       ...r,
       suspended: false,
+      currentPaceSeconds: null,
       since: Date.now(),
       last: null,
       lastTime: 0,

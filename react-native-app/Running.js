@@ -70,10 +70,14 @@ export default function Running({ run, pause, stop, finish }) {
           </>
         )}
         <T style={{ textAlign: "center" }}>
-          {run.since ? "● GPS 측정 중" : "일시정지"}
+          {!run.since ? "일시정지" : run.last ? "● GPS 측정 중" : "GPS 연결 중"}
         </T>
         <T size={38} bold style={{ textAlign: "center" }}>
           {km(run.meters)} km
+        </T>
+        <T style={{ textAlign: "center" }}>
+          현재 페이스 {run.since && run.currentPaceSeconds && Date.now() - run.lastTime < 15000
+            ? clock(run.currentPaceSeconds) + " /km" : "— /km"}
         </T>
         <T style={{ textAlign: "center" }}>
           러닝 시간 {clock(seconds)}　 평균 {pace(run.meters, seconds)}

@@ -38,6 +38,7 @@ function Screen() {
     [register, signup] = useState(false),
     [email, mail] = useState(""),
     [password, pass] = useState(""),
+    [passwordVisible, setPasswordVisible] = useState(false),
     [name, nick] = useState("");
   const [tab, go] = useState("홈"),
     [data, load] = useState(null),
@@ -68,11 +69,11 @@ function Screen() {
       wait(false);
     }
   }
-  async function refresh(s = session) {
+  async function refresh(s = session, onlyRunId) {
     if (!s || syncing.current) return;
     syncing.current = true;
     try {
-      const d = await dashboard(s);
+      const d = await dashboard(s, onlyRunId);
       const local = await currentRun();
       if (local?.userId === s.user.id && local.suspended && local.mission?.id &&
           d.history.some(r => (r.missionId || r.missionResult?.missionId) === local.mission.id)) {
@@ -183,6 +184,7 @@ function Screen() {
       (await read("name:" + s.user.email, null)) || s.user.email.split("@")[0];
     await Secure.setItemAsync("runner-session", JSON.stringify(s));
     pass("");
+    setPasswordVisible(false);
     login(s);
   }
   async function begin(kind, m, base) {
@@ -338,12 +340,15 @@ function Screen() {
               value={email}
               onChangeText={mail}
             />
-            <Input
-              secureTextEntry
-              placeholder="비밀번호"
-              value={password}
-              onChangeText={pass}
-            />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <Input secureTextEntry={!passwordVisible} placeholder="비밀번호" value={password} onChangeText={pass} />
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel={passwordVisible ? "비밀번호 숨기기" : "비밀번호 표시"}
+                onPress={() => setPasswordVisible(v => !v)} style={{ padding: 10 }}>
+                <T>{passwordVisible ? "숨김" : "표시"}</T>
+              </Pressable>
+            </View>
             {register && <T color={muted}>5자 이상</T>}
             {button(register ? "회원가입 완료" : "로그인", auth)}
           </Card>
@@ -381,6 +386,12 @@ function Screen() {
             </T>
           )}
           <T>{actual ? "서버 저장 완료" : "기기에 저장됨 · 전송 대기"}</T>
+          {queue.some(item => item.clientRunId === result.payload.clientRunId) && (
+            <>
+              {!!error && <T>{error}</T>}
+              {button("전송 다시 시도", () => refresh(session, result.payload.clientRunId), true)}
+            </>
+          )}
           {((result.payload.type === "assessment" &&
             result.payload.distanceMeters >= 2000) ||
             actual?.missionResult?.outcome === "success") &&
