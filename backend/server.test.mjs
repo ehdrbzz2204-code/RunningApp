@@ -457,7 +457,10 @@ test("next recommendations differ after successful and unsuccessful mission stre
     const afterSuccess = await recommend(token, "2026-11-26");
     const afterFailure = await recommend(otherToken, "2026-11-26");
     assert.equal(afterSuccess.length, 2);
-    assert.equal(afterSuccess[0].targetDistanceMeters, initial.targetDistanceMeters + 250);
+    // 장거리 미션은 성공할 때마다 늘어나되, 한 번에 가장 긴 러닝의 +10%를 넘지 않는다 (mission/README.md 규칙 요약)
+    assert.equal(afterSuccess[0].type, "long");
+    assert.ok(afterSuccess[0].targetDistanceMeters > initial.targetDistanceMeters);
+    assert.ok(afterSuccess[0].targetDistanceMeters <= initial.targetDistanceMeters * 1.1 ** 2);
     assert.equal(afterFailure.length, 1);
     assert.ok(afterFailure[0].targetDistanceMeters < initial.targetDistanceMeters);
   });
