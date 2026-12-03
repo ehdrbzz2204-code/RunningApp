@@ -752,3 +752,21 @@ test("next recommendations differ after successful and unsuccessful mission stre
     assert.ok(afterFailure[0].targetDistanceMeters < initial.targetDistanceMeters);
   });
 });
+
+test("three 2 km assessments survive a restart and leave the runner ready to choose a goal", async () => {
+  await withServer(async ({ upload, request, restart }) => {
+    for (const seconds of [930, 880, 840]) {
+      const saved = await upload(token, {
+        ...run, clientRunId: "assessment-" + seconds, distanceMeters: 2000, movingSeconds: seconds,
+      });
+      assert.equal(saved.status, 201);
+    }
+    await restart();
+    const assessment = await (await request("/assessment", token)).json();
+    assert.equal(assessment.completedRuns, 3);
+    assert.equal(assessment.baselinePaceSecondsPerKm, 442);
+    assert.equal((await (await request("/goals/active", token)).json()).goal, null);
+    const offers = await request("/missions/recommend", token, "POST", { date: "2026-12-03" });
+    assert.equal((await offers.json()).status, "needs_goal");
+  });
+});
