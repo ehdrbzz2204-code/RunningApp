@@ -18,7 +18,7 @@ function RoundControl({label, icon, onPress, color = "white"}) {
   );
 }
 
-export default function Running({ run, pause, stop, finish }) {
+export default function Running({ run, pause, finish }) {
   const map = useRef(null);
   const lines = run.segments.map((segment) =>
     segment.map((p) => [p.latitude, p.longitude]),
@@ -91,7 +91,7 @@ export default function Running({ run, pause, stop, finish }) {
           }}
         >
           <View style={{ position: "absolute", left: "16%" }}>
-            <RoundControl label={run.type === "mission" ? "미션 중단" : "러닝 종료"} icon="stop" color="#ecefeb" onPress={stop} />
+            <RoundControl label="러닝 종료" icon="stop" color="#ecefeb" onPress={finish} />
           </View>
           <Pressable
             accessibilityLabel={run.since ? "일시정지" : "계속 달리기"}
