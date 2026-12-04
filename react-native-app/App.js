@@ -407,7 +407,6 @@ function Screen() {
               ),
             )
           }
-          stop={() => show(run.type === "mission" ? "미션 중단" : "러닝 종료")}
           finish={() => show("러닝 종료")}
         />
       ) : result ? (
@@ -709,17 +708,18 @@ function Screen() {
             </>
           ) : modal === "러닝 종료" ? (
             <>
-              <T>지금까지의 러닝 기록을 저장할까요?</T>
-              {button("종료하고 저장하기", end)}
-            </>
-          ) : modal === "미션 중단" ? (
-            <>
-              <T>거리와 시간을 저장하고 나중에 이어 달려요.</T>
-              {button("저장하고 나가기", async () => {
-                track(await pauseRun(true));
-                show("");
-                go("홈");
-              })}
+              <T>지금까지의 러닝을 마치고 기록을 서버에 저장해요.</T>
+              {button("여기까지 달리기", end)}
+              {run?.type === "mission" && (
+                <>
+                  <T>나중에 이어 달리려면 진행 상태를 기기에 저장해요.</T>
+                  {button("종료하고 저장하기", async () => {
+                    track(await pauseRun(true));
+                    show("");
+                    go("홈");
+                  }, true)}
+                </>
+              )}
             </>
           ) : modal === "로그아웃" ? (
             button("로그아웃", logout)
